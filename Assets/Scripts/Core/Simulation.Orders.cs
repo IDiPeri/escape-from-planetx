@@ -10,7 +10,7 @@ namespace PlanetX.Core
         public void Apply(Command c)
         {
             Astronaut a = PlayerAstronaut(c.PlayerId);
-            if (a == null || Phase != Phase.Playing) return;
+            if (a == null || ShipOf(a).Phase != Phase.Playing) return;
             if (RoverOf(a)?.Falling == true) return;
             if (c.Kind == CommandKind.Stop) { a.Orders.Clear(); return; }
             // Coordinates may one day come from another machine.
@@ -32,12 +32,18 @@ namespace PlanetX.Core
 
         private string Check(Astronaut a, Command c)
         {
+            Player me = Find(a);
+            Ship ship = me.Ship;
             Rover rover = RoverOf(a);
             HolderKind actor = a.InRover ? HolderKind.Rover : HolderKind.Astronaut;
             int actorId = a.InRover ? a.RoverId : a.Id;
             bool batteryRoom = HasRoom<Battery>(actor, actorId);
             bool generatorRoom = HasRoom<Generator>(actor, actorId);
             string full = a.InRover ? "The rover is full." : "Your hands are full.";
+
+            // Ships, rovers, batteries and generators are personal. Vents and ore are for whoever gets there first.
+            Entity thing = c.TargetId != 0 ? Find(c.TargetId) : null;
+            if (thing != null && thing.OwnerId != 0 && thing.OwnerId != a.OwnerId) return $"This belongs to {NameOf(thing.OwnerId)}.";
 
             switch (c.Kind)
             {
@@ -114,7 +120,7 @@ namespace PlanetX.Core
                     return CheckTransfer(a, c);
 
                 case CommandKind.TakeBattery:
-                    if (Pick(HolderKind.Ship, Ship.Id, c.ItemId, false) == null) return c.ItemId != 0 ? "That battery is no longer there." : "The battery bay is empty.";
+                    if (Pick(HolderKind.Ship, ship.Id, c.ItemId, false) == null) return c.ItemId != 0 ? "That battery is no longer there." : "The battery bay is empty.";
                     return batteryRoom ? null : full;
 
                 case CommandKind.InstallBattery:
@@ -125,17 +131,17 @@ namespace PlanetX.Core
                     var r = Find<Rover>(c.TargetId);
                     if (r == null) return "No rover there.";
                     if (r.Health >= 100f) return "The rover is in perfect shape.";
-                    return Afford(Balance.RoverRepairIron, Balance.RoverRepairCopper);
+                    return Afford(me, Balance.RoverRepairIron, Balance.RoverRepairCopper);
                 }
 
                 case CommandKind.RepairShip:
-                    return Ship.HullSound ? "The hull is sound." : Afford(Balance.ShipRepairIron, Balance.ShipRepairCopper);
+                    return ship.HullSound ? "The hull is sound." : Afford(me, Balance.ShipRepairIron, Balance.ShipRepairCopper);
 
                 case CommandKind.CraftGenerator:
-                    return Afford(Balance.GeneratorIron, Balance.GeneratorCopper);
+                    return Afford(me, Balance.GeneratorIron, Balance.GeneratorCopper);
 
                 case CommandKind.Launch:
-                    return ShipReady || c.Confirmed ? null : "The ship is not ready to leave the planet.";
+                    return ShipReady(me) || c.Confirmed ? null : "The ship is not ready to leave the planet.";
 
                 default:
                     return "Unknown order.";
@@ -164,8 +170,8 @@ namespace PlanetX.Core
             }
         }
 
-        private string Afford(int iron, int copper) =>
-            Iron >= iron && Copper >= copper ? null : $"Needs {iron} iron and {copper} copper.";
+        private static string Afford(Player p, int iron, int copper) =>
+            p.Iron >= iron && p.Copper >= copper ? null : $"Needs {iron} iron and {copper} copper.";
 
         private bool HasRoom<T>(HolderKind kind, int id) where T : Item
         {
@@ -213,7 +219,7 @@ namespace PlanetX.Core
                     return;
             }
 
-            Entity target = TargetOf(order.Command);
+            Entity target = TargetOf(a, order.Command);
             if (target != null && !InReach(a, target))
             {
                 if (order.Work > 0) { order.Work = 0; order.Path = null; }
@@ -255,7 +261,7 @@ namespace PlanetX.Core
             }
         }
 
-        private Entity TargetOf(Command c)
+        private Entity TargetOf(Astronaut a, Command c)
         {
             switch (c.Kind)
             {
@@ -268,7 +274,7 @@ namespace PlanetX.Core
                 case CommandKind.InstallBattery:
                 case CommandKind.RepairShip:
                 case CommandKind.Launch:
-                    return Ship;
+                    return ShipOf(a);
                 default:
                     return Find(c.TargetId);
             }
@@ -285,6 +291,8 @@ namespace PlanetX.Core
         {
             HolderKind actor = a.InRover ? HolderKind.Rover : HolderKind.Astronaut;
             int actorId = a.InRover ? a.RoverId : a.Id;
+            Player me = Find(a);
+            Ship ship = me.Ship;
             switch (c.Kind)
             {
                 case CommandKind.Board:
@@ -297,7 +305,7 @@ namespace PlanetX.Core
                 {
                     var d = Find<Deposit>(c.TargetId);
                     d.Amount--;
-                    if (d.Ore == Ore.Iron) Iron++; else Copper++;
+                    if (d.Ore == Ore.Iron) me.Iron++; else me.Copper++;
                     if (d.Amount > 0) return true;
                     Emit(EventKind.Info, $"{d.Ore} deposit mined out.", d.Pos, a.PlayerId);
                     return false;
@@ -344,32 +352,32 @@ namespace PlanetX.Core
                     Put(GeneratorsIn(HolderKind.Rover, c.TargetId).First(), HolderKind.Astronaut, a.Id, a.Pos);
                     return false;
                 case CommandKind.TakeBattery:
-                    Put(Pick(HolderKind.Ship, Ship.Id, c.ItemId, false), actor, actorId, a.Pos);
+                    Put(Pick(HolderKind.Ship, ship.Id, c.ItemId, false), actor, actorId, a.Pos);
                     return false;
                 case CommandKind.InstallBattery:
-                    Put(Pick(actor, actorId, c.ItemId, true), HolderKind.Ship, Ship.Id, Ship.Pos);
-                    if (ShipReady) Emit(EventKind.Good, "The ship is ready to launch!", Ship.Pos);
+                    Put(Pick(actor, actorId, c.ItemId, true), HolderKind.Ship, ship.Id, ship.Pos);
+                    if (ShipReady(me)) Emit(EventKind.Good, "The ship is ready to launch!", ship.Pos, me.Id);
                     return false;
                 case CommandKind.RepairRover:
                 {
                     var r = Find<Rover>(c.TargetId);
-                    Iron -= Balance.RoverRepairIron;
-                    Copper -= Balance.RoverRepairCopper;
+                    me.Iron -= Balance.RoverRepairIron;
+                    me.Copper -= Balance.RoverRepairCopper;
                     r.Health = Math.Min(100f, r.Health + Balance.RoverRepairAmount);
                     if (r.Health >= 100f) Emit(EventKind.Good, "Rover repaired.", r.Pos, a.PlayerId);
                     return CanDo(a, c, out _);
                 }
                 case CommandKind.RepairShip:
-                    Iron -= Balance.ShipRepairIron;
-                    Copper -= Balance.ShipRepairCopper;
-                    Ship.Hull = Math.Min(100f, Ship.Hull + Balance.ShipRepairAmount);
-                    if (Ship.HullSound) Emit(EventKind.Good, ShipReady ? "The ship is ready to launch!" : "The hull is sound again.", Ship.Pos);
+                    me.Iron -= Balance.ShipRepairIron;
+                    me.Copper -= Balance.ShipRepairCopper;
+                    ship.Hull = Math.Min(100f, ship.Hull + Balance.ShipRepairAmount);
+                    if (ship.HullSound) Emit(EventKind.Good, ShipReady(me) ? "The ship is ready to launch!" : "The hull is sound again.", ship.Pos, me.Id);
                     return CanDo(a, c, out _);
                 case CommandKind.CraftGenerator:
                 {
-                    Iron -= Balance.GeneratorIron;
-                    Copper -= Balance.GeneratorCopper;
-                    var g = Register(new Generator());
+                    me.Iron -= Balance.GeneratorIron;
+                    me.Copper -= Balance.GeneratorCopper;
+                    var g = Register(new Generator { OwnerId = me.Id });
                     Generators.Add(g);
                     if (HasRoom<Generator>(actor, actorId)) Put(g, actor, actorId, a.Pos);
                     else Put(g, HolderKind.Ground, 0, DropSpot(a));
@@ -377,7 +385,7 @@ namespace PlanetX.Core
                     return false;
                 }
                 case CommandKind.Launch:
-                    BeginLaunch();
+                    BeginLaunch(a, me);
                     return false;
                 default:
                     return false;
@@ -470,7 +478,7 @@ namespace PlanetX.Core
             if (Map.IsPassable(next, true)) { Place(a, rover, next); return; }
             if (!TryFall(rover, direction)) { Fail(a, order, "The rover can't drive over that."); return; }
             a.Orders.Clear();
-            Emit(EventKind.Fall, "The rover is going over the edge!", rover.Pos);
+            Emit(EventKind.Fall, "The rover is going over the edge!", rover.Pos, a.PlayerId);
         }
 
         private bool TryFall(Rover rover, Vec2 direction)

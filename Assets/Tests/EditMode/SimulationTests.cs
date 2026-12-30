@@ -11,6 +11,7 @@ namespace PlanetX.Tests
         private Simulation _sim;
         private Astronaut _pilot;
         private Rover _rover;
+        private Player _me;
 
         [SetUp]
         public void SetUp() => Start(1234);
@@ -19,6 +20,7 @@ namespace PlanetX.Tests
         {
             _sim = new Simulation(seed);
             _pilot = _sim.AddPlayer("Test");
+            _me = _sim.Players[0];
             _rover = _sim.Rovers[0];
         }
 
@@ -42,7 +44,7 @@ namespace PlanetX.Tests
             typeof(T) == typeof(Battery) ? _sim.BatteriesIn(kind, id).Count() : _sim.GeneratorsIn(kind, id).Count();
 
         private Vent RoverVent(float capacity) =>
-            _sim.Vents.Where(v => v.Capacity >= capacity && _sim.Map.InMainRegion(v.Pos, true)).OrderBy(v => Vec2.Distance(v.Pos, _sim.Ship.Pos)).First();
+            _sim.Vents.Where(v => v.Capacity >= capacity && _sim.Map.InMainRegion(v.Pos, true)).OrderBy(v => Vec2.Distance(v.Pos, _me.Ship.Pos)).First();
 
         // ---- World ----------------------------------------------------------------------------------------
 
@@ -66,7 +68,7 @@ namespace PlanetX.Tests
                     Assert.IsTrue(_sim.Map.InMainRegion(e.Pos, false), $"unreachable {e.GetType().Name}, seed {seed}");
                 Assert.IsTrue(_sim.Map.InMainRegion(_rover.Pos, true), "rover, seed " + seed);
                 Assert.IsTrue(_sim.Map.IsPassable(_pilot.Pos, false), "pilot, seed " + seed);
-                Assert.Greater(Vec2.Distance(_rover.Pos, _sim.Ship.Pos), Balance.ShipRadius, "rover inside ship, seed " + seed);
+                Assert.Greater(Vec2.Distance(_rover.Pos, _me.Ship.Pos), Balance.ShipRadius, "rover inside ship, seed " + seed);
             }
         }
 
@@ -74,7 +76,7 @@ namespace PlanetX.Tests
         public void StartsWithOneGeneratorAndDeadBatteries()
         {
             Assert.AreEqual(1, _sim.Generators.Count);
-            Assert.AreEqual(Balance.BatteryCount, Count<Battery>(HolderKind.Ship, _sim.Ship.Id));
+            Assert.AreEqual(Balance.BatteryCount, Count<Battery>(HolderKind.Ship, _me.Ship.Id));
             Assert.IsTrue(_sim.Batteries.All(b => b.Charge == 0f && b.Bars == 0));
             Assert.AreEqual(0.25f, _sim.Vents.Min(v => v.Capacity));
             Assert.AreEqual(3f, _sim.Vents.Max(v => v.Capacity));
@@ -122,7 +124,7 @@ namespace PlanetX.Tests
             Assert.AreEqual(1, Count<Battery>(HolderKind.Rover, _rover.Id), "battery in hand is loaded on boarding");
             for (int i = 0; i < 4; i++) { Do(CommandKind.TakeBattery); Finish(); }
             Assert.AreEqual(3, Count<Battery>(HolderKind.Rover, _rover.Id));
-            Assert.AreEqual(3, Count<Battery>(HolderKind.Ship, _sim.Ship.Id));
+            Assert.AreEqual(3, Count<Battery>(HolderKind.Ship, _me.Ship.Id));
         }
 
         [Test]
@@ -213,11 +215,11 @@ namespace PlanetX.Tests
             Do(CommandKind.Move, point: new Vec2(120, 120));
             Run(1);
             Assert.AreEqual(pos, _rover.Pos);
-            _sim.Iron = _sim.Copper = 2;
+            _me.Iron = _me.Copper = 2;
             Do(CommandKind.RepairRover, _rover.Id);
             Finish();
             Assert.AreEqual(2 * Balance.RoverRepairAmount, _rover.Health, 0.01f);
-            Assert.AreEqual(0, _sim.Iron);
+            Assert.AreEqual(0, _me.Iron);
         }
 
         // ---- Steam and charging ---------------------------------------------------------------------------
@@ -287,7 +289,7 @@ namespace PlanetX.Tests
             Do(CommandKind.Mine, d.Id);
             Finish();
             Assert.IsFalse(_pilot.InRover);
-            Assert.AreEqual(amount, _sim.Iron);
+            Assert.AreEqual(amount, _me.Iron);
             Assert.AreEqual(0, d.Amount);
         }
 
@@ -297,12 +299,12 @@ namespace PlanetX.Tests
             Do(CommandKind.CraftGenerator);
             Finish();
             Assert.AreEqual(1, _sim.Generators.Count);
-            _sim.Iron = Balance.GeneratorIron;
-            _sim.Copper = Balance.GeneratorCopper;
+            _me.Iron = Balance.GeneratorIron;
+            _me.Copper = Balance.GeneratorCopper;
             Do(CommandKind.CraftGenerator);
             Finish();
             Assert.AreEqual(2, _sim.Generators.Count);
-            Assert.AreEqual(0, _sim.Iron + _sim.Copper);
+            Assert.AreEqual(0, _me.Iron + _me.Copper);
         }
 
         // ---- Launch ---------------------------------------------------------------------------------------
@@ -312,35 +314,35 @@ namespace PlanetX.Tests
         {
             Do(CommandKind.Launch);
             Finish();
-            Assert.AreEqual(Phase.Playing, _sim.Phase);
+            Assert.AreEqual(Phase.Playing, _me.Ship.Phase);
 
             foreach (Battery b in _sim.Batteries) b.Charge = 0.8f;
-            Vec2 from = _sim.Ship.Pos;
+            Vec2 from = _me.Ship.Pos;
             Do(CommandKind.Launch, confirmed: true);
             Finish();
-            Assert.AreEqual(Phase.Hopping, _sim.Phase);
+            Assert.AreEqual(Phase.Hopping, _me.Ship.Phase);
             Run(Balance.HopSeconds + 1);
-            Assert.AreEqual(Phase.Playing, _sim.Phase);
-            Assert.Greater(Vec2.Distance(from, _sim.Ship.Pos), Balance.HopMinDistance - 1);
+            Assert.AreEqual(Phase.Playing, _me.Ship.Phase);
+            Assert.Greater(Vec2.Distance(from, _me.Ship.Pos), Balance.HopMinDistance - 1);
             Assert.IsTrue(_sim.Batteries.All(b => b.Charge == 0f));
-            Assert.Less(Vec2.Distance(_pilot.Pos, _sim.Ship.Pos), 20f);
-            Assert.LessOrEqual(_sim.Ship.Hull, Balance.StartingHull);
+            Assert.Less(Vec2.Distance(_pilot.Pos, _me.Ship.Pos), 20f);
+            Assert.LessOrEqual(_me.Ship.Hull, Balance.StartingHull);
         }
 
         [Test]
         public void ReadyShipEscapes()
         {
             foreach (Battery b in _sim.Batteries) b.Charge = 1f;
-            Assert.IsFalse(_sim.ShipReady, "the hull still needs work");
-            _sim.Iron = 8;
-            _sim.Copper = 4;
+            Assert.IsFalse(_sim.ShipReady(_me), "the hull still needs work");
+            _me.Iron = 8;
+            _me.Copper = 4;
             Do(CommandKind.RepairShip);
             Finish();
-            Assert.IsTrue(_sim.ShipReady);
+            Assert.IsTrue(_sim.ShipReady(_me));
             Do(CommandKind.Launch);
             Finish();
             Run(Balance.LaunchSeconds + 1);
-            Assert.AreEqual(Phase.Won, _sim.Phase);
+            Assert.AreEqual(Phase.Won, _me.Ship.Phase);
         }
 
         [Test]
@@ -357,7 +359,7 @@ namespace PlanetX.Tests
         private void PlayToWin(int seed)
         {
             int guard = 0;
-            while (_sim.Phase == Phase.Playing && guard++ < 400)
+            while (_me.Ship.Phase == Phase.Playing && guard++ < 400)
             {
                 bool Try(CommandKind kind, int target = 0, bool confirmed = false)
                 {
@@ -368,17 +370,17 @@ namespace PlanetX.Tests
                     return true;
                 }
 
-                if (_rover.Health < 40 && _sim.Iron > 0 && _sim.Copper > 0) { Try(CommandKind.RepairRover, _rover.Id); continue; }
+                if (_rover.Health < 40 && _me.Iron > 0 && _me.Copper > 0) { Try(CommandKind.RepairRover, _rover.Id); continue; }
                 Deposit Next(Ore ore) => _sim.Deposits.Where(d => d.Ore == ore && d.Amount > 0).OrderBy(d => Vec2.Distance(d.Pos, _pilot.Pos)).First();
-                if (!_sim.Ship.HullSound || _rover.Health < 40)
+                if (!_me.Ship.HullSound || _rover.Health < 40)
                 {
-                    if (_sim.Iron >= 12 && _sim.Copper >= 7) { Try(CommandKind.RepairShip); continue; }
+                    if (_me.Iron >= 12 && _me.Copper >= 7) { Try(CommandKind.RepairShip); continue; }
                     if (!_pilot.InRover && !_rover.Wrecked) Try(CommandKind.Board, _rover.Id);
-                    Try(CommandKind.Mine, Next(_sim.Iron < 12 ? Ore.Iron : Ore.Copper).Id);
+                    Try(CommandKind.Mine, Next(_me.Iron < 12 ? Ore.Iron : Ore.Copper).Id);
                     continue;
                 }
 
-                if (_sim.ShipReady) { Try(CommandKind.Launch); break; }
+                if (_sim.ShipReady(_me)) { Try(CommandKind.Launch); break; }
                 if (!_pilot.InRover) { Try(CommandKind.Board, _rover.Id); continue; }
                 int carried = Count<Battery>(HolderKind.Rover, _rover.Id);
                 if (_sim.BatteriesIn(HolderKind.Rover, _rover.Id).Any(b => b.Full)) { Try(CommandKind.InstallBattery); continue; }
@@ -393,7 +395,7 @@ namespace PlanetX.Tests
                 }
                 if (carried == 0)
                 {
-                    for (int i = 0; i < 1 && _sim.BatteriesIn(HolderKind.Ship, _sim.Ship.Id).Any(b => !b.Full); i++) Try(CommandKind.TakeBattery);
+                    for (int i = 0; i < 1 && _sim.BatteriesIn(HolderKind.Ship, _me.Ship.Id).Any(b => !b.Full); i++) Try(CommandKind.TakeBattery);
                     continue;
                 }
                 Vent v = _sim.Vents.Where(x => x.Active && _sim.Map.InMainRegion(x.Pos, true)).OrderBy(x => Vec2.Distance(x.Pos, _pilot.Pos)).FirstOrDefault();
@@ -401,7 +403,7 @@ namespace PlanetX.Tests
                 Try(CommandKind.PlaceGenerator, v.Id);
             }
             Run(Balance.LaunchSeconds + 1);
-            Assert.AreEqual(Phase.Won, _sim.Phase, $"seed {seed}: {_sim.BatteriesReady} batteries, hull {_sim.Ship.Hull}, after {_sim.Time:0}s");
+            Assert.AreEqual(Phase.Won, _me.Ship.Phase, $"seed {seed}: {_sim.BatteriesReady(_me)} batteries, hull {_me.Ship.Hull}, after {_sim.Time:0}s");
         }
 
         // ---- Wire format ----------------------------------------------------------------------------------

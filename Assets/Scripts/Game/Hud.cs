@@ -39,6 +39,7 @@ namespace PlanetX.Game
 
         private Simulation Sim => Root.Session.Sim;
         private Astronaut Pilot => Root.Controls.Pilot;
+        private Player Me => Root.Controls.Me;
 
         public void RunDeferred()
         {
@@ -67,6 +68,7 @@ namespace PlanetX.Game
             bool blocked = Root.State == GameScreen.Paused || DialogOpen;
             GUI.enabled = !blocked;
             DrawBatteryLabels();
+            DrawPlayerNames();
             if (!blocked) DrawScrollMargins();
             DrawMessages();
             DrawPanel();
@@ -92,7 +94,7 @@ namespace PlanetX.Game
             if (_miniMapSession != Root.Session)
             {
                 _miniMap?.Dispose();
-                _miniMap = new MiniMap(Sim.Map);
+                _miniMap = new MiniMap(Sim.Map, Me.Explored);
                 _miniMapSession = Root.Session;
             }
             float mapSize = Mathf.Min(w, 232f);
@@ -101,8 +103,8 @@ namespace PlanetX.Game
 
             float third = (w - 8) / 3;
             if (GUI.Button(new Rect(x, y, third, 22), "Pilot (1)", _theme.SmallButton)) Defer(() => Root.Controls.Focus(Pilot));
-            if (GUI.Button(new Rect(x + third + 4, y, third, 22), "Rover (2)", _theme.SmallButton)) Defer(() => Root.Controls.Focus(Root.Controls.NearestRover));
-            if (GUI.Button(new Rect(x + (third + 4) * 2, y, third, 22), "Ship (3)", _theme.SmallButton)) Defer(() => Root.Controls.Focus(Sim.Ship));
+            if (GUI.Button(new Rect(x + third + 4, y, third, 22), "Rover (2)", _theme.SmallButton)) Defer(() => Root.Controls.Focus(Root.Controls.MyRover));
+            if (GUI.Button(new Rect(x + (third + 4) * 2, y, third, 22), "Ship (3)", _theme.SmallButton)) Defer(() => Root.Controls.Focus(Me.Ship));
             y += 26;
             if (GUI.Button(new Rect(x, y, w, 22), "Reset camera angle (Home)", _theme.SmallButton)) Defer(Root.Rig.ResetView);
             y += 30;
@@ -122,19 +124,21 @@ namespace PlanetX.Game
         private string DefaultHint()
         {
             if (Root.Controls.DriveStraightArmed) return "Click the ground to drive straight there. Cliffs will not stop you.";
-            return Root.Lan.Announcing ? "Visible on the local network." : "Right-click: move or act.  Shift: queue.  Space: pause.";
+            if (!Root.Shared) return "Right-click: move or act.  Shift: queue.  Space: pause.";
+            int others = Count(Sim.Players) - 1;
+            return others == 0 ? "Open on the LAN. Waiting for players." : $"LAN game with {others} other player{(others == 1 ? "" : "s")}.";
         }
 
         private float DrawStatus(float x, float y, float w)
         {
-            Rover rover = Root.Controls.NearestRover;
-            Bar("Ship hull", Sim.Ship.Hull / 100f, $"{Sim.Ship.Hull:0}%", HudTheme.HealthColor(Sim.Ship.Hull));
+            Rover rover = Root.Controls.MyRover;
+            Bar("Ship hull", Me.Ship.Hull / 100f, $"{Me.Ship.Hull:0}%", HudTheme.HealthColor(Me.Ship.Hull));
             Bar("Rover", rover.Health / 100f, rover.Wrecked ? "Wrecked" : $"{rover.Health:0}%", HudTheme.HealthColor(rover.Health));
 
             GUI.Label(new Rect(x, y, w, 20), "Batteries ready", _theme.Label);
-            GUI.Label(new Rect(x, y, w, 20), $"{Sim.BatteriesReady} of {Sim.Batteries.Count}", _theme.Value);
+            GUI.Label(new Rect(x, y, w, 20), $"{Sim.BatteriesReady(Me)} of {Balance.BatteryCount}", _theme.Value);
             y += 20;
-            GUI.Label(new Rect(x, y, w, 20), $"Iron {Sim.Iron}     Copper {Sim.Copper}", _theme.Label);
+            GUI.Label(new Rect(x, y, w, 20), $"Iron {Me.Iron}     Copper {Me.Copper}", _theme.Label);
             HolderKind kind = Pilot.InRover ? HolderKind.Rover : HolderKind.Astronaut;
             int id = Pilot.InRover ? Pilot.RoverId : Pilot.Id;
             int capacity = Pilot.InRover ? Balance.RoverCapacity : Balance.FootCapacity;
@@ -191,6 +195,11 @@ namespace PlanetX.Game
         private void DrawContext()
         {
             Entity selected = Root.Controls.Selected;
+            if (selected != null && selected.OwnerId != 0 && selected.OwnerId != Me.Id)
+            {
+                OtherPlayerContext(selected);
+                return;
+            }
             switch (selected)
             {
                 case Ship ship: ShipContext(ship); break;
@@ -203,12 +212,33 @@ namespace PlanetX.Game
             }
         }
 
+        private void OtherPlayerContext(Entity e)
+        {
+            string owner = Sim.NameOf(e.OwnerId);
+            GUILayout.Label(e is Astronaut ? owner : $"{owner}'s {e.GetType().Name.ToLowerInvariant()}", _theme.Title);
+            if (!Sim.FindPlayer(e.OwnerId).Connected) Text("This player is away.");
+            switch (e)
+            {
+                case Ship s:
+                    Text($"Hull {s.Hull:0}%.");
+                    break;
+                case Rover v:
+                    Text(v.Wrecked ? "Wrecked." : $"Condition {v.Health:0}%.");
+                    break;
+                case Battery b:
+                    Rect r = GUILayoutUtility.GetRect(10, 26, GUILayout.ExpandWidth(true));
+                    HudTheme.BatteryBars(new Rect(r.x + 4, r.y + 4, 130, 18), b.Bars, b.Charging, b.Full && b.Holder == HolderKind.Generator);
+                    break;
+            }
+            if (!(e is Astronaut)) Text("Only its owner can use it.");
+        }
+
         private void PilotContext()
         {
             GUILayout.Label("Pilot", _theme.Title);
             Text(Pilot.InRover ? "Driving the rover." : "On foot. Carries one battery and one generator.");
             if (Pilot.InRover) Action("Get out (B)", CommandKind.Exit);
-            else Action("Board rover (B)", CommandKind.Board, Root.Controls.NearestRover);
+            else Action("Board rover (B)", CommandKind.Board, Root.Controls.MyRover);
             CarriedActions();
             CraftAction();
         }
@@ -262,9 +292,9 @@ namespace PlanetX.Game
         private void ShipContext(Ship ship)
         {
             GUILayout.Label("Spaceship", _theme.Title);
-            Text(Sim.ShipReady ? "Ready to leave the planet!" : "Needs every battery full and a sound hull.");
-            if (GUILayout.Button(Sim.ShipReady ? "BLAST OFF" : "Blast off anyway...", Sim.ShipReady ? _theme.Button : _theme.DangerButton))
-                Defer(() => { if (Sim.ShipReady) Root.Controls.OrderFromPanel(CommandKind.Launch, ship); else _dialog = Dialog.LaunchWarning; });
+            Text(Sim.ShipReady(Me) ? "Ready to leave the planet!" : "Needs every battery full and a sound hull.");
+            if (GUILayout.Button(Sim.ShipReady(Me) ? "BLAST OFF" : "Blast off anyway...", Sim.ShipReady(Me) ? _theme.Button : _theme.DangerButton))
+                Defer(() => { if (Sim.ShipReady(Me)) Root.Controls.OrderFromPanel(CommandKind.Launch, ship); else _dialog = Dialog.LaunchWarning; });
             Action($"Repair hull ({Balance.ShipRepairIron} iron, {Balance.ShipRepairCopper} copper per {Balance.ShipRepairAmount:0}%)", CommandKind.RepairShip, ship);
             Action("Install a battery", CommandKind.InstallBattery, ship);
 
@@ -334,11 +364,11 @@ namespace PlanetX.Game
                     break;
                 case HolderKind.Ship:
                     Text("Installed in the ship.");
-                    Action("Take out", CommandKind.TakeBattery, Sim.Ship, b.Id);
+                    Action("Take out", CommandKind.TakeBattery, Me.Ship, b.Id);
                     break;
                 default:
                     Text(b.Holder == HolderKind.Rover ? "In the rover." : "In your hands.");
-                    Action("Install in ship", CommandKind.InstallBattery, Sim.Ship, b.Id);
+                    Action("Install in ship", CommandKind.InstallBattery, Me.Ship, b.Id);
                     Action("Put down", CommandKind.DropBattery, null, b.Id);
                     break;
             }
@@ -401,6 +431,24 @@ namespace PlanetX.Game
                 if (p.z <= 0 || p.x > Screen.width - PanelPixels - 30 * Scale) continue;
                 var r = new Rect(p.x / Scale - 21, (Screen.height - p.y) / Scale - 6, 42, 11);
                 HudTheme.BatteryBars(r, b.Bars, b.Charging, b.Full && b.Holder == HolderKind.Generator);
+            }
+        }
+
+        /// <summary>Names above other players and their vehicles.</summary>
+        private void DrawPlayerNames()
+        {
+            if (Event.current.type != EventType.Repaint || Sim.Players.Count < 2) return;
+            Camera cam = Root.Rig.Camera;
+            foreach (WorldView.View view in Root.World.Views)
+            {
+                Entity e = view.Entity;
+                if (!view.Pickable || e.OwnerId == Me.Id || !(e is Unit || e is Ship)) continue;
+                Vector3 p = cam.WorldToScreenPoint(view.PickCentre + Vector3.up * (e is Ship ? 7f : 2.2f));
+                if (p.z <= 0 || p.x > Screen.width - PanelPixels - 60 * Scale) continue;
+                var r = new Rect(p.x / Scale - 70, (Screen.height - p.y) / Scale - 10, 140, 20);
+                HudTheme.Fill(new Rect(r.x + 10, r.y, r.width - 20, r.height), new Color(0.03f, 0.04f, 0.06f, 0.6f));
+                HudTheme.Fill(new Rect(r.x + 10, r.yMax - 2, r.width - 20, 2), Palette.OfPlayer(e.OwnerId));
+                GUI.Label(r, Sim.NameOf(e.OwnerId), _theme.NameTag);
             }
         }
 

@@ -13,10 +13,14 @@ namespace PlanetX.Game
         private enum MenuPage { Main, NewGame, Lan, Help }
 
         private Dialog _dialog;
+        private bool _watching; // escaped, but still looking on
         private MenuPage _page;
         private string _seedText = "";
         private string _gameName = "Crash site";
-        private bool _visibleOnLan;
+        private bool _openToLan;
+        private string _playerName;
+        private string _address = "";
+        private string _addressError;
 
         private const string HelpText =
             "GOAL\n" +
@@ -25,6 +29,8 @@ namespace PlanetX.Game
             "Find steam vents, place a generator on one and connect up to three batteries. Small vents give a quarter of a charge, huge ones about three full batteries. Vents run dry, so keep exploring.\n\n" +
             "GETTING AROUND\n" +
             "On foot you carry one battery and one generator. The rover is much faster and carries three of each, but cannot cross rough ground or cliffs. Rocks and falls damage it.\n\n" +
+            "TOGETHER\n" +
+            "Open your game to the LAN and up to three others can join. Everyone crash-lands in a ship of their own, far from the others. Vents and ore are shared; everything else is personal.\n\n" +
             "MATERIALS\n" +
             "Mine iron and copper on foot. Use them to build generators and to repair the rover and the ship.\n\n" +
             "CONTROLS\n" +
@@ -34,6 +40,12 @@ namespace PlanetX.Game
             "Q / E: turn        R / F: tilt        Home: reset the angle\n" +
             "1 / 2 / 3: go to pilot, rover, ship        B: board or leave the rover\n" +
             "X: stop        Space: pause        Esc: menu";
+
+        public void CloseDialogs()
+        {
+            _dialog = Dialog.None;
+            _watching = false;
+        }
 
         /// <summary>Esc closes whatever is open, or else opens the pause menu.</summary>
         public void Escape()
@@ -51,11 +63,21 @@ namespace PlanetX.Game
             GUI.Label(new Rect(0, Height * 0.12f, Width, 60), "ESCAPE FROM PLANET X", _theme.BigTitle);
             GUI.Label(new Rect(0, Height * 0.12f + 58, Width, 24), "Your ship is down. Your batteries are dead. The planet is full of steam.", _theme.Centered);
 
+            if (Root.Lan.Joining != null)
+            {
+                Window(420, 150, JoiningPage);
+                return;
+            }
+            if (Root.Notice != null)
+            {
+                Window(460, 170, NoticePage);
+                return;
+            }
             switch (_page)
             {
-                case MenuPage.NewGame: Window(420, 270, NewGamePage); break;
-                case MenuPage.Lan: Window(560, 380, LanPage); break;
-                case MenuPage.Help: Window(700, 560, HelpPage); break;
+                case MenuPage.NewGame: Window(420, 330, NewGamePage); break;
+                case MenuPage.Lan: Window(600, 460, LanPage); break;
+                case MenuPage.Help: Window(700, 610, HelpPage); break;
                 default: Window(320, 220, MainPage); break;
             }
         }
@@ -74,10 +96,11 @@ namespace PlanetX.Game
             GUILayout.Label("New expedition", _theme.Title);
             GUILayout.Label("Planet number (leave empty for a random planet)", _theme.Small);
             _seedText = GUILayout.TextField(_seedText, 9, _theme.Field);
-            _visibleOnLan = GUILayout.Toggle(_visibleOnLan, " Announce this game on the local network", _theme.Toggle);
-            if (_visibleOnLan)
+            NameField();
+            _openToLan = GUILayout.Toggle(_openToLan, " Open this game to the local network", _theme.Toggle);
+            if (_openToLan)
             {
-                GUILayout.Label("Others will see this name, but cannot join yet. Windows may ask about network access.", _theme.Small);
+                GUILayout.Label("Name of the game. Windows may ask to allow network access: choose private networks.", _theme.Small);
                 _gameName = GUILayout.TextField(_gameName, ServerBeacon.MaxNameLength, _theme.Field);
             }
             GUILayout.FlexibleSpace();
@@ -90,29 +113,67 @@ namespace PlanetX.Game
             if (!int.TryParse(_seedText, out int seed)) seed = Math.Abs(Environment.TickCount % 1000000);
             _page = MenuPage.Main;
             _dialog = Dialog.None;
-            Root.NewGame(seed, _visibleOnLan, _gameName);
+            _watching = false;
+            Root.PlayerName = _playerName;
+            Root.NewGame(seed, _openToLan, ServerBeacon.CleanName(_gameName));
         }
 
         private void LanPage()
         {
             GUILayout.Label("Games on the local network", _theme.Title);
-            GUILayout.Label("Discovery works in this version. Joining will come with multiplayer.", _theme.Small);
+            NameField();
             GUILayout.Space(6);
             if (Root.Lan.Error != null) GUILayout.Label(Root.Lan.Error, _theme.Label);
-            List<DiscoveredServer> servers = Root.Lan.Servers.OrderBy(s => s.Beacon.Name).Take(7).ToList();
-            if (servers.Count == 0 && Root.Lan.Error == null) GUILayout.Label("Searching...", _theme.Label);
+            List<DiscoveredServer> servers = Root.Lan.Servers.OrderBy(s => s.Beacon.Name).Take(6).ToList();
+            if (servers.Count == 0 && Root.Lan.Error == null) GUILayout.Label("Searching... The other player has to open their game to the LAN.", _theme.Label);
             foreach (DiscoveredServer s in servers)
             {
                 Rect r = GUILayoutUtility.GetRect(10, 28, GUILayout.ExpandWidth(true));
                 HudTheme.Fill(r, HudTheme.BoxColor);
                 GUI.Label(new Rect(r.x + 8, r.y + 4, 250, 20), s.Beacon.Name, _theme.Label);
-                GUI.Label(new Rect(r.x + 260, r.y + 4, 180, 20), $"{s.Address}   {s.Beacon.Players}/{s.Beacon.MaxPlayers}", _theme.Small);
-                GUI.enabled = false;
-                GUI.Button(new Rect(r.xMax - 74, r.y + 3, 70, 22), "Join", _theme.SmallButton);
+                bool sameVersion = s.Beacon.Version == ServerBeacon.ProtocolVersion;
+                string status = sameVersion ? $"Planet {s.Beacon.Seed},  {s.Beacon.Players} of {s.Beacon.MaxPlayers} players" : "Different game version";
+                GUI.Label(new Rect(r.x + 260, r.y + 6, 210, 20), status, _theme.Small);
+                GUI.enabled = s.Beacon.Joinable;
+                DiscoveredServer server = s;
+                if (GUI.Button(new Rect(r.xMax - 74, r.y + 3, 70, 22), "Join", _theme.SmallButton))
+                    Defer(() => { Root.PlayerName = _playerName; Root.Lan.Join(server.Address, server.Beacon.GamePort, Root.PlayerName); });
                 GUI.enabled = true;
+                GUILayout.Space(3);
             }
             GUILayout.FlexibleSpace();
+            GUILayout.Label(_addressError ?? "Not in the list? Type the address shown in the other player's menu (Esc).", _theme.Small);
+            _address = GUILayout.TextField(_address, 21, _theme.Field);
+            if (GUILayout.Button("Join by address", _theme.Button))
+                Defer(() =>
+                {
+                    Root.PlayerName = _playerName;
+                    _addressError = Root.Lan.Join(_address, Root.PlayerName) ? null : "That is not an address. It looks like 192.168.1.20";
+                });
             BackButton();
+        }
+
+        private void NameField()
+        {
+            if (_playerName == null) _playerName = Root.PlayerName;
+            GUILayout.Label("Your name", _theme.Small);
+            _playerName = GUILayout.TextField(_playerName, 20, _theme.Field);
+        }
+
+        private void JoiningPage()
+        {
+            GUILayout.Label("Joining...", _theme.Title);
+            GUILayout.Label("Looking for a place to crash.", _theme.Label);
+            GUILayout.FlexibleSpace();
+            if (GUILayout.Button("Cancel", _theme.Button)) Defer(Root.Lan.CancelJoin);
+        }
+
+        private void NoticePage()
+        {
+            GUILayout.Label("LAN game", _theme.Title);
+            GUILayout.Label(Root.Notice, _theme.Label);
+            GUILayout.FlexibleSpace();
+            if (GUILayout.Button("OK", _theme.Button)) Defer(() => Root.Notice = null);
         }
 
         private void HelpPage()
@@ -132,29 +193,55 @@ namespace PlanetX.Game
 
         private void DrawOverlays()
         {
-            if (Sim.Phase == Phase.Won)
+            if (Me.Ship.Phase == Phase.Won && !_watching)
             {
-                Window(460, 230, VictoryPage);
+                Window(460, 260, VictoryPage);
                 return;
             }
             switch (_dialog)
             {
                 case Dialog.LaunchWarning: Window(460, 290, LaunchWarningPage); return;
-                case Dialog.Help: Window(700, 560, InGameHelpPage); return;
+                case Dialog.Help: Window(700, 610, InGameHelpPage); return;
             }
-            if (Root.State == GameScreen.Paused) Window(320, 300, PausePage);
+            if (Root.State == GameScreen.Paused) Window(400, Root.Shared ? 440 : 330, PausePage);
         }
 
         private void PausePage()
         {
-            GUILayout.Label("Paused", _theme.Title);
-            GUILayout.Label($"Planet number {Root.Seed}", _theme.Small);
+            GUILayout.Label(Root.Shared ? "Menu" : "Paused", _theme.Title);
+            GUILayout.Label($"Planet number {Root.Seed}" + (Root.Shared ? ". The game goes on while this is open." : ""), _theme.Small);
             if (GUILayout.Button("Continue", _theme.Button)) Defer(() => Root.SetPaused(false));
             if (GUILayout.Button("How to play", _theme.Button)) Defer(() => _dialog = Dialog.Help);
             bool edge = GUILayout.Toggle(Root.Rig.EdgeScroll, " Move camera at screen edges", _theme.Toggle);
             if (edge != Root.Rig.EdgeScroll) Defer(() => Root.SetEdgeScroll(edge));
+            GUILayout.Space(6);
+            LanSection();
             GUILayout.FlexibleSpace();
-            if (GUILayout.Button("Abandon expedition", _theme.DangerButton)) Defer(Root.ShowMenu);
+            string leave = Root.Lan.Hosting && Sim.Players.Count > 1 ? "End the game for everyone" : Root.Shared && !Root.Lan.Hosting ? "Leave game" : "Abandon expedition";
+            if (GUILayout.Button(leave, _theme.DangerButton)) Defer(Root.ShowMenu);
+        }
+
+        private void LanSection()
+        {
+            GUILayout.Label("LOCAL NETWORK", _theme.Heading);
+            if (!Root.Shared)
+            {
+                if (GUILayout.Button("Open to LAN", _theme.Button)) Defer(() => Root.OpenToLan(ServerBeacon.CleanName(_gameName)));
+                if (Root.Lan.Error != null) GUILayout.Label(Root.Lan.Error, _theme.Small);
+                return;
+            }
+
+            foreach (Player p in Sim.Players)
+            {
+                string state = p.Ship.Phase == Phase.Won ? "escaped" : p.Connected ? $"{Sim.BatteriesReady(p)} of {Balance.BatteryCount} batteries, hull {p.Ship.Hull:0}%" : "away";
+                Rect r = GUILayoutUtility.GetRect(10, 22, GUILayout.ExpandWidth(true));
+                HudTheme.Fill(new Rect(r.x, r.y + 5, 10, 10), Palette.OfPlayer(p.Id));
+                GUI.Label(new Rect(r.x + 18, r.y, 150, 20), p.Name + (p.Id == Me.Id ? " (you)" : ""), _theme.Label);
+                GUI.Label(new Rect(r.x + 172, r.y + 2, r.width - 172, 20), state, _theme.Small);
+            }
+            if (!Root.Lan.Hosting) return;
+            if (!string.IsNullOrEmpty(Root.Lan.HostAddress)) GUILayout.Label("Address to join: " + Root.Lan.HostAddress, _theme.Small);
+            if (GUILayout.Button("Close to LAN", _theme.Button)) Defer(Root.CloseToLan);
         }
 
         private void InGameHelpPage()
@@ -168,22 +255,27 @@ namespace PlanetX.Game
         private void LaunchWarningPage()
         {
             GUILayout.Label("The ship is not ready", _theme.Title);
-            GUILayout.Label($"Batteries installed and full: {Sim.BatteriesReady} of {Sim.Batteries.Count}\nHull: {Sim.Ship.Hull:0}%", _theme.Label);
+            GUILayout.Label($"Batteries installed and full: {Sim.BatteriesReady(Me)} of {Balance.BatteryCount}\nHull: {Me.Ship.Hull:0}%", _theme.Label);
             GUILayout.Space(6);
             GUILayout.Label("You cannot reach orbit like this. The ship will lift off and come down somewhere you do not choose, probably with more hull damage. " +
                             "Every battery on board will be drained. Generators in the field stay where they are, and so does the rover unless it is parked next to the ship.", _theme.Label);
             GUILayout.FlexibleSpace();
             if (GUILayout.Button("Blast off anyway", _theme.DangerButton))
-                Defer(() => { _dialog = Dialog.None; Root.Controls.OrderFromPanel(CommandKind.Launch, Sim.Ship, confirmed: true); });
+                Defer(() => { _dialog = Dialog.None; Root.Controls.OrderFromPanel(CommandKind.Launch, Me.Ship, confirmed: true); });
             if (GUILayout.Button("Stay on the ground", _theme.Button)) Defer(() => _dialog = Dialog.None);
         }
 
         private void VictoryPage()
         {
-            int minutes = (int)(Sim.Time / 60f), seconds = (int)(Sim.Time % 60f);
+            int minutes = (int)(Me.Ship.EscapeTime / 60f), seconds = (int)(Me.Ship.EscapeTime % 60f);
             GUILayout.Label("You escaped from Planet X!", _theme.Title);
-            GUILayout.Label($"Time on the planet: {minutes} min {seconds:00} s\nFailed launches: {Sim.Hops}\nPlanet number: {Root.Seed}", _theme.Label);
+            GUILayout.Label($"Time on the planet: {minutes} min {seconds:00} s\nFailed launches: {Me.Ship.Hops}\nPlanet number: {Root.Seed}", _theme.Label);
             GUILayout.FlexibleSpace();
+            if (Root.Shared && Sim.Players.Count > 1)
+            {
+                if (Root.Lan.Hosting) GUILayout.Label("The game runs on this PC. Going back to the menu ends it for the others too.", _theme.Small);
+                if (GUILayout.Button("Watch the others", _theme.Button)) Defer(() => _watching = true);
+            }
             if (GUILayout.Button("Back to main menu", _theme.Button)) Defer(Root.ShowMenu);
         }
 

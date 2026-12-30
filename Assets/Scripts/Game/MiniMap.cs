@@ -10,13 +10,13 @@ namespace PlanetX.Game
         private readonly Texture2D _texture;
         private readonly Color32[] _base = new Color32[WorldMap.Size * WorldMap.Size];
         private readonly Color32[] _pixels = new Color32[WorldMap.Size * WorldMap.Size];
-        private readonly WorldMap _map;
+        private readonly Exploration _explored;
         private int _version = -1;
         private float _nextRefresh;
 
-        public MiniMap(WorldMap map)
+        public MiniMap(WorldMap map, Exploration explored)
         {
-            _map = map;
+            _explored = explored;
             _texture = new Texture2D(WorldMap.Size, WorldMap.Size, TextureFormat.RGBA32, false) { filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp };
             for (int i = 0; i < _base.Length; i++)
                 _base[i] = TerrainBuilder.CellColor(map, i % WorldMap.Size, i / WorldMap.Size, 0);
@@ -29,18 +29,21 @@ namespace PlanetX.Game
             if (Event.current.type == EventType.Repaint) GUI.DrawTexture(r, _texture);
 
             Simulation sim = root.Session.Sim;
+            int me = root.Session.LocalPlayerId;
             foreach (Deposit d in sim.Deposits)
-                if (d.Discovered && d.Amount > 0) Dot(r, d.Pos, 4, d.Ore == Ore.Iron ? Palette.Iron * 1.3f : Palette.Copper);
+                if (_explored.Knows(d.Pos) && d.Amount > 0) Dot(r, d.Pos, 4, d.Ore == Ore.Iron ? Palette.Iron * 1.3f : Palette.Copper);
             foreach (Vent v in sim.Vents)
-                if (v.Discovered && v.Active) Dot(r, v.Pos, 4 + v.Capacity, new Color(0.85f, 0.95f, 1f));
+                if (_explored.Knows(v.Pos) && v.Active) Dot(r, v.Pos, 4 + v.Capacity, new Color(0.85f, 0.95f, 1f));
             foreach (Generator g in sim.Generators)
-                if (g.Deployed || g.Holder == HolderKind.Ground) Dot(r, g.Pos, 6, HudTheme.Good);
+                if ((g.Deployed || g.Holder == HolderKind.Ground) && Seen(g)) Dot(r, g.Pos, 6, ColorOf(g, HudTheme.Good));
             foreach (Battery b in sim.Batteries)
-                if (b.Holder == HolderKind.Ground) Dot(r, b.Pos, 4, HudTheme.Good);
-            Dot(r, sim.Ship.Pos, 9, Palette.Trim);
-            foreach (Rover v in sim.Rovers) Dot(r, v.Pos, 7, HudTheme.Accent);
+                if (b.Holder == HolderKind.Ground && b.OwnerId == me) Dot(r, b.Pos, 4, HudTheme.Good);
+            foreach (Ship s in sim.Ships)
+                if (s.Phase != Phase.Won && Seen(s)) Dot(r, s.Pos, 9, Palette.OfPlayer(s.OwnerId));
+            foreach (Rover v in sim.Rovers)
+                if (Seen(v)) Dot(r, v.Pos, 7, ColorOf(v, HudTheme.Accent));
             foreach (Astronaut a in sim.Astronauts)
-                if (!a.InRover) Dot(r, a.Pos, 5, Color.white);
+                if (!a.InRover && Seen(a)) Dot(r, a.Pos, 5, ColorOf(a, Color.white));
 
             Vector2 focus = Point(r, root.Rig.Focus);
             float size = r.width * root.Rig.Distance * 0.75f / WorldMap.Extent;
@@ -62,14 +65,18 @@ namespace PlanetX.Game
                 root.Controls.MoveTo(p, e.shift);
                 e.Use();
             }
+
+            bool Seen(Entity x) => x.OwnerId == me || _explored.Knows(x.Pos);
+            // Our own things keep their familiar colours; other players' things show whose they are.
+            Color ColorOf(Entity x, Color mine) => x.OwnerId == me ? mine : Palette.OfPlayer(x.OwnerId);
         }
 
         private void Refresh()
         {
-            if (_version == _map.ExploredVersion || Time.unscaledTime < _nextRefresh) return;
-            _version = _map.ExploredVersion;
+            if (_version == _explored.Version || Time.unscaledTime < _nextRefresh) return;
+            _version = _explored.Version;
             _nextRefresh = Time.unscaledTime + 0.2f;
-            for (int i = 0; i < _pixels.Length; i++) _pixels[i] = _map.Explored[i] ? _base[i] : new Color32(13, 16, 23, 255);
+            for (int i = 0; i < _pixels.Length; i++) _pixels[i] = _explored.Cells[i] ? _base[i] : new Color32(13, 16, 23, 255);
             _texture.SetPixels32(_pixels);
             _texture.Apply(false);
         }

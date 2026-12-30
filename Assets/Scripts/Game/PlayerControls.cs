@@ -25,7 +25,8 @@ namespace PlanetX.Game
         private Simulation Sim => _session.Sim;
         public Astronaut Pilot => Sim.PlayerAstronaut(_session.LocalPlayerId);
         public Entity Selected => Sim.Find(_world.SelectedId);
-        public Rover NearestRover => Sim.RoverOf(Pilot) ?? Sim.Rovers.OrderBy(r => Vec2.Distance(r.Pos, Pilot.Pos)).FirstOrDefault();
+        public Player Me => Sim.FindPlayer(_session.LocalPlayerId);
+        public Rover MyRover => Sim.PlayerRover(_session.LocalPlayerId);
 
         public void Select(Entity e)
         {
@@ -59,14 +60,14 @@ namespace PlanetX.Game
         public void ToggleRover()
         {
             if (Pilot.InRover) OrderFromPanel(CommandKind.Exit);
-            else if (NearestRover != null) OrderFromPanel(CommandKind.Board, NearestRover);
+            else OrderFromPanel(CommandKind.Board, MyRover);
         }
 
         public void HandleInput(bool mouseOverWorld)
         {
             if (Input.GetKeyDown(KeyCode.Alpha1)) Focus(Pilot);
-            if (Input.GetKeyDown(KeyCode.Alpha2)) Focus(NearestRover);
-            if (Input.GetKeyDown(KeyCode.Alpha3)) Focus(Sim.Ship);
+            if (Input.GetKeyDown(KeyCode.Alpha2)) Focus(MyRover);
+            if (Input.GetKeyDown(KeyCode.Alpha3)) Focus(Me.Ship);
             if (Input.GetKeyDown(KeyCode.B)) ToggleRover();
             if (Input.GetKeyDown(KeyCode.X)) Order(CommandKind.Stop);
             if (Input.GetKeyDown(KeyCode.G) && Pilot.InRover) DriveStraightArmed = !DriveStraightArmed;
@@ -74,7 +75,7 @@ namespace PlanetX.Game
 
             // Keep the selection on whatever the player now controls.
             if (Selected == Pilot && Pilot.InRover) Select(Pilot);
-            if (!mouseOverWorld || Sim.Phase != Phase.Playing) return;
+            if (!mouseOverWorld || Me.Ship.Phase != Phase.Playing) return;
 
             bool left = Input.GetMouseButtonDown(0), right = Input.GetMouseButtonDown(1);
             if (!left && !right) return;
@@ -152,6 +153,8 @@ namespace PlanetX.Game
                     return Try(CommandKind.Mine);
                 case Rover _:
                     return Try(CommandKind.Board);
+                case Ship other when other.OwnerId != Pilot.PlayerId:
+                    return false;
                 case Ship _:
                     HolderKind holder = Pilot.InRover ? HolderKind.Rover : HolderKind.Astronaut;
                     int id = Pilot.InRover ? Pilot.RoverId : Pilot.Id;

@@ -10,7 +10,7 @@ namespace PlanetX.Net
         /// <summary>UDP port that beacons are broadcast on.</summary>
         public const int DiscoveryPort = 47810;
         /// <summary>Raise this whenever the simulation or the wire format changes incompatibly.</summary>
-        public const byte ProtocolVersion = 1;
+        public const byte ProtocolVersion = 2;
         public const int MaxNameLength = 40;
         public const int MaxPacketSize = 256;
 
@@ -18,7 +18,7 @@ namespace PlanetX.Net
 
         public Guid ServerId = Guid.NewGuid();
         public string Name = "Expedition";
-        /// <summary>Port that future game traffic will use. 0 means the host does not accept players yet.</summary>
+        /// <summary>TCP port to join on. 0 means the host does not accept players.</summary>
         public int GamePort;
         public int Players = 1;
         public int MaxPlayers = 1;
@@ -35,7 +35,7 @@ namespace PlanetX.Net
                 w.Write(Magic);
                 w.Write(Version);
                 w.Write(ServerId.ToByteArray());
-                w.Write(Clean(Name));
+                w.Write(CleanName(Name));
                 w.Write((ushort)GamePort);
                 w.Write((byte)Players);
                 w.Write((byte)MaxPlayers);
@@ -60,7 +60,7 @@ namespace PlanetX.Net
                     byte[] id = r.ReadBytes(16);
                     if (id.Length != 16) return false;
                     b.ServerId = new Guid(id);
-                    b.Name = Clean(r.ReadString());
+                    b.Name = CleanName(r.ReadString());
                     b.GamePort = r.ReadUInt16();
                     b.Players = r.ReadByte();
                     b.MaxPlayers = r.ReadByte();
@@ -76,7 +76,7 @@ namespace PlanetX.Net
         }
 
         // Names from the network end up on screen, so control characters and rich-text brackets are removed.
-        private static string Clean(string name)
+        public static string CleanName(string name, string fallback = "Expedition")
         {
             var sb = new StringBuilder();
             foreach (char c in name ?? "")
@@ -85,7 +85,7 @@ namespace PlanetX.Net
                 if (!char.IsControl(c) && !char.IsSurrogate(c) && c != '<' && c != '>') sb.Append(c);
             }
             string s = sb.ToString().Trim();
-            return s.Length == 0 ? "Expedition" : s;
+            return s.Length == 0 ? fallback : s;
         }
     }
 }

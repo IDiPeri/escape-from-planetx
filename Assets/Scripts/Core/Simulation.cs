@@ -4,15 +4,15 @@ using System.Linq;
 
 namespace PlanetX.Core
 {
-    public enum Phase : byte { Playing, Launching, Hopping, Won }
-
     /// <summary>
     /// The whole game state and its rules. No Unity types, no wall clock, no global randomness: the same seed and the
-    /// same commands give the same result, which keeps it testable and ready for a LAN host to own.
+    /// same commands give the same result. A LAN host runs one of these; LAN clients hold a copy that only mirrors it.
     /// </summary>
     public sealed partial class Simulation
     {
         public readonly WorldMap Map;
+        public readonly List<Player> Players = new List<Player>();
+        public readonly List<Ship> Ships = new List<Ship>();
         public readonly List<Astronaut> Astronauts = new List<Astronaut>();
         public readonly List<Rover> Rovers = new List<Rover>();
         public readonly List<Battery> Batteries = new List<Battery>();
@@ -20,51 +20,117 @@ namespace PlanetX.Core
         public readonly List<Vent> Vents = new List<Vent>();
         public readonly List<Deposit> Deposits = new List<Deposit>();
         public readonly List<Rock> Rocks = new List<Rock>();
-        public readonly Ship Ship = new Ship();
         public readonly Queue<GameEvent> Events = new Queue<GameEvent>();
 
-        /// <summary>Ore stockpile. Shared by the whole crew.</summary>
-        public int Iron, Copper;
-
-        public Phase Phase { get; private set; } = Phase.Playing;
-        public float PhaseTime { get; private set; }
-        public Vec2 HopFrom { get; private set; }
-        public Vec2 HopTo { get; private set; }
-        public int Hops { get; private set; }
         public int TickCount { get; private set; }
         public float Time => TickCount * Balance.TickSeconds;
 
         private readonly Rng _rng;
         private readonly PathFinder _paths;
         private readonly Dictionary<int, Entity> _byId = new Dictionary<int, Entity>();
-        private readonly List<int> _hopPassengers = new List<int>();
-        private readonly List<int> _hopRovers = new List<int>();
         private int _nextId = 1;
         private int _nextPlayerId = 1;
         private float _upkeep;
 
+        /// <summary>An empty planet. The first <see cref="AddPlayer"/> also fills it with vents, ore and rocks.</summary>
         public Simulation(int seed)
         {
             Map = new WorldMap(seed);
             _rng = new Rng(seed ^ 0x0BADF00D);
             _paths = new PathFinder(Map);
-            Populate();
         }
+
+        // ---- Looking things up ---------------------------------------------------------------------------
 
         public Entity Find(int id) => _byId.TryGetValue(id, out Entity e) ? e : null;
         public T Find<T>(int id) where T : Entity => Find(id) as T;
+        public Player FindPlayer(int playerId) => Players.FirstOrDefault(p => p.Id == playerId);
+        public Player Find(Astronaut a) => FindPlayer(a.PlayerId);
+        public string NameOf(int playerId) => FindPlayer(playerId)?.Name ?? "someone else";
+        public Ship ShipOf(Astronaut a) => Find(a).Ship;
         public Astronaut PlayerAstronaut(int playerId) => Astronauts.FirstOrDefault(a => a.PlayerId == playerId);
+        public Rover PlayerRover(int playerId) => Rovers.FirstOrDefault(r => r.OwnerId == playerId);
         public Rover RoverOf(Astronaut a) => a.InRover ? Find<Rover>(a.RoverId) : null;
         public Generator GeneratorOn(Vent vent) => Generators.FirstOrDefault(g => g.HeldBy(HolderKind.Vent, vent.Id));
         public IEnumerable<Battery> BatteriesIn(HolderKind kind, int id) => Batteries.Where(b => b.HeldBy(kind, id));
         public IEnumerable<Generator> GeneratorsIn(HolderKind kind, int id) => Generators.Where(g => g.HeldBy(kind, id));
 
+        public int BatteriesReady(Player p) => Batteries.Count(b => b.HeldBy(HolderKind.Ship, p.Ship.Id) && b.Full);
+        public bool ShipReady(Player p) => BatteriesReady(p) == Balance.BatteryCount && p.Ship.HullSound;
+
+        // ---- Players -------------------------------------------------------------------------------------
+
+        /// <summary>
+        /// Brings a new player down in a ship of their own. The first one lands near the middle of the map; later ones
+        /// land at a random place well away from every other ship.
+        /// </summary>
         public Astronaut AddPlayer(string name)
         {
-            Vec2 pos = OpenSpotNear(Ship.Pos, Ship.Radius + 3f, false);
-            var a = Register(new Astronaut { PlayerId = _nextPlayerId++, Name = name, Pos = pos, PrevPos = pos });
-            Astronauts.Add(a);
-            return a;
+            bool first = Players.Count == 0;
+            var middle = new Vec2(WorldMap.Extent / 2, WorldMap.Extent / 2);
+            Vec2 site = FindShipSite(p => first ? 50f - Vec2.Distance(p, middle) : DistanceToShips(p) - Balance.JoinMinDistance);
+
+            var player = new Player { Id = _nextPlayerId++, Name = name };
+            var ship = Register(new Ship { OwnerId = player.Id, Pos = site, Heading = _rng.Range(0f, 360f) });
+            player.Ship = ship;
+            Players.Add(player);
+            Ships.Add(ship);
+            Map.SetShipFootprints(Ships);
+            player.Explored.Reveal(site, Balance.ShipSight);
+
+            for (int i = 0; i < Balance.BatteryCount; i++)
+                Batteries.Add(Register(new Battery { OwnerId = player.Id, Holder = HolderKind.Ship, HolderId = ship.Id }));
+            Vec2 roverPos = OpenSpotNear(site, ship.Radius + 5f, true);
+            var rover = Register(new Rover { OwnerId = player.Id, Pos = roverPos, PrevPos = roverPos });
+            Rovers.Add(rover);
+            for (int i = 0; i < Balance.StartingGenerators; i++)
+                Generators.Add(Register(new Generator { OwnerId = player.Id, Holder = HolderKind.Rover, HolderId = rover.Id }));
+            Vec2 pos = OpenSpotNear(site, ship.Radius + 3f, false);
+            var astronaut = Register(new Astronaut { OwnerId = player.Id, Pos = pos, PrevPos = pos });
+            Astronauts.Add(astronaut);
+
+            // Something to do within sight of every crash.
+            AddVent(1f, site, 14f, 32f);
+            AddDeposit(Ore.Iron, site, 12f, 32f);
+            AddDeposit(Ore.Copper, site, 12f, 32f);
+            if (first) Populate(site);
+            else
+            {
+                for (int i = 0; i < 4; i++) KeepWinnable(true);
+                foreach (Player other in Players)
+                    if (other != player) Emit(EventKind.Launch, $"{name} has crash-landed on the planet.", site, other.Id);
+            }
+            return astronaut;
+        }
+
+        /// <summary>Marks a LAN player as away or back. Their belongings stay on the planet either way.</summary>
+        public void SetConnected(int playerId, bool connected)
+        {
+            Player p = FindPlayer(playerId);
+            if (p == null || p.Connected == connected) return;
+            p.Connected = connected;
+            Emit(EventKind.Info, connected ? $"{p.Name} is back." : $"{p.Name} has left the game.", p.Ship.Pos);
+        }
+
+        /// <summary>Takes a player and everything they own off the planet, to make room for somebody else.</summary>
+        public void RemovePlayer(int playerId)
+        {
+            Player p = FindPlayer(playerId);
+            if (p == null) return;
+            Players.Remove(p);
+            Drop(Ships);
+            Drop(Astronauts);
+            Drop(Rovers);
+            Drop(Batteries);
+            Drop(Generators);
+            Map.SetShipFootprints(Ships);
+
+            void Drop<T>(List<T> list) where T : Entity
+            {
+                foreach (T e in list)
+                    if (e.OwnerId == playerId) _byId.Remove(e.Id);
+                list.RemoveAll(e => e.OwnerId == playerId);
+            }
         }
 
         // ---- Main loop -----------------------------------------------------------------------------------
@@ -76,24 +142,26 @@ namespace PlanetX.Core
             foreach (Astronaut a in Astronauts) { a.PrevPos = a.Pos; a.PrevHeading = a.Heading; }
             foreach (Rover r in Rovers) { r.PrevPos = r.Pos; r.PrevHeading = r.Heading; }
 
-            if (Phase == Phase.Won) { PhaseTime += dt; return; }
-
             TickVents(dt);
-            if (Phase == Phase.Playing)
+            foreach (Astronaut a in Astronauts)
             {
-                foreach (Astronaut a in Astronauts) TickAstronaut(a, dt);
-                Explore();
-            }
-            else
-            {
-                TickFlight(dt);
+                Player p = Find(a);
+                if (p.Ship.Phase == Phase.Playing)
+                {
+                    TickAstronaut(a, dt);
+                    Explore(p, a);
+                }
+                else
+                {
+                    TickFlight(p, a, dt);
+                }
             }
 
             _upkeep += dt;
             if (_upkeep >= Balance.UpkeepInterval)
             {
                 _upkeep = 0;
-                KeepWinnable();
+                KeepWinnable(false);
             }
         }
 
@@ -121,162 +189,127 @@ namespace PlanetX.Core
                         b.Charging = true;
                         vent.Steam -= added;
                         if (b.Charge > 0.99999f) b.Charge = 1f;
-                        if (!wasFull && b.Full) Emit(EventKind.Good, "Battery fully charged.", vent.Pos);
+                        if (!wasFull && b.Full) Emit(EventKind.Good, "Battery fully charged.", vent.Pos, b.OwnerId);
                     }
                 }
 
-                if (vent.Steam <= 1e-4f)
+                if (vent.Steam > 1e-4f) continue;
+                vent.Steam = 0f;
+                foreach (Player p in Players)
                 {
-                    vent.Steam = 0f;
-                    if (vent.Discovered)
-                        Emit(EventKind.Warning, gen != null ? "A vent ran dry. Its generator can be moved." : "A steam vent has died out.", vent.Pos);
+                    if (gen != null && gen.OwnerId == p.Id) Emit(EventKind.Warning, "A vent ran dry. Its generator can be moved.", vent.Pos, p.Id);
+                    else if (p.Explored.Knows(vent.Pos)) Emit(EventKind.Warning, "A steam vent has died out.", vent.Pos, p.Id);
                 }
             }
         }
 
-        private void Explore()
+        private void Explore(Player p, Astronaut a)
         {
-            foreach (Astronaut a in Astronauts) Map.Reveal(a.Pos, a.InRover ? Balance.RoverSight : Balance.FootSight);
+            p.Explored.Reveal(a.Pos, a.InRover ? Balance.RoverSight : Balance.FootSight);
             foreach (Vent v in Vents)
-            {
-                if (v.Discovered || !v.Active || !Map.IsExplored(v.Pos)) continue;
-                v.Discovered = true;
-                Emit(EventKind.Discovery, $"{v.SizeName} steam vent found.", v.Pos);
-            }
+                if (v.Active && p.Explored.Knows(v.Pos) && p.Reported.Add(v.Id))
+                    Emit(EventKind.Discovery, $"{v.SizeName} steam vent found.", v.Pos, p.Id);
             foreach (Deposit d in Deposits)
-            {
-                if (d.Discovered || !Map.IsExplored(d.Pos)) continue;
-                d.Discovered = true;
-                Emit(EventKind.Discovery, $"{d.Ore} deposit found.", d.Pos);
-            }
+                if (d.Amount > 0 && p.Explored.Knows(d.Pos) && p.Reported.Add(d.Id))
+                    Emit(EventKind.Discovery, $"{d.Ore} deposit found.", d.Pos, p.Id);
         }
 
         // ---- Launch --------------------------------------------------------------------------------------
 
-        public int BatteriesReady => Batteries.Count(b => b.HeldBy(HolderKind.Ship, Ship.Id) && b.Full);
-        public bool ShipReady => BatteriesReady == Batteries.Count && Ship.HullSound;
-
-        private void BeginLaunch()
+        private void BeginLaunch(Astronaut a, Player p)
         {
-            PhaseTime = 0;
-            foreach (Astronaut a in Astronauts) a.Orders.Clear();
-            if (ShipReady)
+            Ship ship = p.Ship;
+            ship.PhaseTime = 0;
+            a.Orders.Clear();
+            Rover rover = PlayerRover(p.Id);
+            ship.RoverAboard = rover != null && Vec2.Distance(rover.Pos, ship.Pos) <= Balance.RoverClampDistance;
+            if (ShipReady(p))
             {
-                Phase = Phase.Launching;
-                Emit(EventKind.Launch, "All systems ready. Blasting off for home!", Ship.Pos);
+                ship.Phase = Phase.Launching;
+                Emit(EventKind.Launch, "All systems ready. Blasting off for home!", ship.Pos, p.Id);
                 return;
             }
 
-            Phase = Phase.Hopping;
-            Hops++;
-            HopFrom = Ship.Pos;
-            HopTo = FindShipSite(p => Vec2.Distance(p, HopFrom) >= Balance.HopMinDistance);
-            _hopPassengers.Clear();
-            _hopRovers.Clear();
-            foreach (Rover r in Rovers)
-                if (Vec2.Distance(r.Pos, Ship.Pos) <= Balance.RoverClampDistance) _hopRovers.Add(r.Id);
-            foreach (Astronaut a in Astronauts)
-                if (Vec2.Distance(a.Pos, Ship.Pos) <= Balance.RoverClampDistance) _hopPassengers.Add(a.Id);
-            Emit(EventKind.Launch, "Not enough power to reach orbit. Hold on!", Ship.Pos);
+            ship.Phase = Phase.Hopping;
+            ship.Hops++;
+            ship.HopFrom = ship.Pos;
+            ship.HopTo = FindShipSite(site => Math.Min(Vec2.Distance(site, ship.HopFrom) - Balance.HopMinDistance, DistanceToShips(site, ship) - 30f));
+            Emit(EventKind.Launch, "Not enough power to reach orbit. Hold on!", ship.Pos, p.Id);
         }
 
-        private void TickFlight(float dt)
+        private void TickFlight(Player p, Astronaut a, float dt)
         {
-            PhaseTime += dt;
-            if (Phase == Phase.Launching)
+            Ship ship = p.Ship;
+            ship.PhaseTime += dt;
+            if (ship.Phase == Phase.Launching && ship.PhaseTime >= Balance.LaunchSeconds)
             {
-                if (PhaseTime < Balance.LaunchSeconds) return;
-                Phase = Phase.Won;
-                PhaseTime = 0;
-                Emit(EventKind.Victory, "You escaped from Planet X!", Ship.Pos);
+                ship.Phase = Phase.Won;
+                ship.PhaseTime = 0;
+                ship.EscapeTime = Time;
+                Map.SetShipFootprints(Ships);
+                foreach (Player other in Players)
+                    Emit(EventKind.Victory, other == p ? "You escaped from Planet X!" : $"{p.Name} has escaped from Planet X!", ship.Pos, other.Id);
             }
-            else if (PhaseTime >= Balance.HopSeconds)
+            else if (ship.Phase == Phase.Hopping && ship.PhaseTime >= Balance.HopSeconds)
             {
-                LandAfterHop();
+                LandAfterHop(p, a);
             }
         }
 
-        private void LandAfterHop()
+        private void LandAfterHop(Player p, Astronaut a)
         {
-            Phase = Phase.Playing;
-            PhaseTime = 0;
-            Ship.Pos = HopTo;
-            Ship.Heading = _rng.Range(0f, 360f);
-            Map.SetShipFootprint(Ship.Pos);
+            Ship ship = p.Ship;
+            ship.Phase = Phase.Playing;
+            ship.PhaseTime = 0;
+            ship.Pos = ship.HopTo;
+            ship.Heading = _rng.Range(0f, 360f);
+            Map.SetShipFootprints(Ships);
 
             foreach (Battery b in Batteries)
             {
-                bool aboard = b.Holder == HolderKind.Ship
-                    || b.Holder == HolderKind.Astronaut && _hopPassengers.Contains(b.HolderId)
-                    || b.Holder == HolderKind.Rover && _hopRovers.Contains(b.HolderId);
+                bool aboard = b.HeldBy(HolderKind.Ship, ship.Id) || b.HeldBy(HolderKind.Astronaut, a.Id)
+                    || ship.RoverAboard && b.Holder == HolderKind.Rover && b.OwnerId == p.Id;
                 if (aboard) b.Charge = 0f;
             }
-            foreach (int id in _hopRovers)
-            {
-                Rover r = Find<Rover>(id);
-                r.Pos = r.PrevPos = OpenSpotNear(Ship.Pos, Ship.Radius + 5f, true);
-            }
-            foreach (int id in _hopPassengers)
-            {
-                Astronaut a = Find<Astronaut>(id);
-                Rover r = RoverOf(a);
-                a.Pos = a.PrevPos = r != null ? r.Pos : OpenSpotNear(Ship.Pos, Ship.Radius + 3f, false);
-            }
 
-            Map.Reveal(Ship.Pos, Balance.ShipSight);
+            Rover rover = PlayerRover(p.Id);
+            if (ship.RoverAboard) rover.Pos = rover.PrevPos = OpenSpotNear(ship.Pos, ship.Radius + 5f, true);
+            a.Pos = a.PrevPos = a.InRover ? rover.Pos : OpenSpotNear(ship.Pos, ship.Radius + 3f, false);
+
+            p.Explored.Reveal(ship.Pos, Balance.ShipSight);
             if (_rng.Chance(Balance.HopDamageChance))
             {
                 float damage = MathF.Round(_rng.Range(Balance.HopDamageMin, Balance.HopDamageMax));
-                Ship.Hull = Math.Max(0f, Ship.Hull - damage);
-                Emit(EventKind.Crash, $"Hard landing: hull lost {damage:0}%. The ship's batteries are dead.", Ship.Pos);
+                ship.Hull = Math.Max(0f, ship.Hull - damage);
+                Emit(EventKind.Crash, $"Hard landing: hull lost {damage:0}%. The ship's batteries are dead.", ship.Pos, p.Id);
             }
             else
             {
-                Emit(EventKind.Warning, "Lucky landing: no hull damage. The ship's batteries are dead.", Ship.Pos);
+                Emit(EventKind.Warning, "Lucky landing: no hull damage. The ship's batteries are dead.", ship.Pos, p.Id);
             }
-            KeepWinnable();
+            KeepWinnable(false);
         }
 
         // ---- World setup and upkeep ----------------------------------------------------------------------
 
-        private void Populate()
+        private void Populate(Vec2 crash)
         {
-            var middle = new Vec2(WorldMap.Extent / 2, WorldMap.Extent / 2);
-            Register(Ship);
-            Ship.Pos = FindShipSite(p => Vec2.Distance(p, middle) < 50f);
-            Ship.Heading = _rng.Range(0f, 360f);
-            Map.SetShipFootprint(Ship.Pos);
-            Map.Reveal(Ship.Pos, Balance.ShipSight);
-
-            for (int i = 0; i < Balance.BatteryCount; i++)
-                Batteries.Add(Register(new Battery { Holder = HolderKind.Ship, HolderId = Ship.Id }));
-
-            Vec2 roverPos = OpenSpotNear(Ship.Pos, Ship.Radius + 5f, true);
-            var rover = Register(new Rover { Pos = roverPos, PrevPos = roverPos });
-            Rovers.Add(rover);
-            for (int i = 0; i < Balance.StartingGenerators; i++)
-                Generators.Add(Register(new Generator { Holder = HolderKind.Rover, HolderId = rover.Id }));
-
-            // Something to do within sight of the crash, then the rest wherever it falls.
-            AddVent(1f, 14f, 32f);
             float[] capacities = { 0.25f, 0.25f, 0.25f, 0.25f, 0.5f, 0.5f, 0.75f, 0.75f, 1f, 1f, 1.5f, 2f, 3f };
-            foreach (float c in capacities) AddVent(c, 30f, 999f);
-            AddDeposit(Ore.Iron, 12f, 32f);
-            AddDeposit(Ore.Copper, 12f, 32f);
-            for (int i = 0; i < 8; i++) AddDeposit(Ore.Iron, 25f, 999f);
-            for (int i = 0; i < 7; i++) AddDeposit(Ore.Copper, 25f, 999f);
+            foreach (float c in capacities) AddVent(c, crash, 30f, 999f);
+            for (int i = 0; i < 8; i++) AddDeposit(Ore.Iron, crash, 25f, 999f);
+            for (int i = 0; i < 7; i++) AddDeposit(Ore.Copper, crash, 25f, 999f);
 
             for (int i = 0; i < 150; i++)
             {
                 Vec2 p = RandomPoint();
-                if (!Map.InMainRegion(p, true) || Vec2.Distance(p, Ship.Pos) < 16f || !ClearOfThings(p, 3f)) continue;
+                if (!Map.InMainRegion(p, true) || Vec2.Distance(p, crash) < 16f || !ClearOfThings(p, 3f)) continue;
                 Rocks.Add(Register(new Rock { Pos = p, Scale = _rng.Range(0.7f, 1.25f) }));
             }
         }
 
-        private Vent AddVent(float capacity, float minFromShip, float maxFromShip)
+        private Vent AddVent(float capacity, Vec2 near, float min, float max)
         {
-            Vec2 pos = FindSite(minFromShip, maxFromShip, 10f);
+            Vec2 pos = FindSite(near, min, max, 10f);
             var v = Register(new Vent
             {
                 Pos = pos,
@@ -288,48 +321,71 @@ namespace PlanetX.Core
             return v;
         }
 
-        private Deposit AddDeposit(Ore ore, float minFromShip, float maxFromShip)
+        private Deposit AddDeposit(Ore ore, Vec2 near, float min, float max)
         {
             int amount = _rng.Range(5, 10);
-            var d = Register(new Deposit { Pos = FindSite(minFromShip, maxFromShip, 6f), Ore = ore, Amount = amount, InitialAmount = amount });
+            var d = Register(new Deposit { Pos = FindSite(near, min, max, 6f), Ore = ore, Amount = amount, InitialAmount = amount });
             Deposits.Add(d);
             return d;
         }
 
         /// <summary>
         /// Vents die and ore runs out, so without help an unlucky or careless player could be stranded for good.
-        /// The planet opens a new vent or exposes new ore whenever what is left would not be enough.
+        /// The planet opens a new vent or exposes new ore whenever what is left would not be enough for everyone.
         /// </summary>
-        private void KeepWinnable()
+        /// <param name="quietly">Add what is missing without telling anybody where.</param>
+        private void KeepWinnable(bool quietly)
         {
-            float needed = Batteries.Sum(b => 1f - b.Charge);
-            float steam = Vents.Sum(v => v.Steam);
-            if (needed > 0.001f && steam < needed * Balance.SteamSafetyFactor)
+            List<Player> active = Players.Where(p => p.Connected && p.Ship.Phase != Phase.Won).ToList();
+            if (active.Count == 0) return;
+            Vec2 near = active[_rng.Range(0, active.Count)].Ship.Pos;
+
+            float needed = Batteries.Where(b => active.Any(p => p.Id == b.OwnerId)).Sum(b => 1f - b.Charge);
+            if (needed > 0.001f && Vents.Sum(v => v.Steam) < needed * Balance.SteamSafetyFactor)
             {
                 float[] sizes = { 0.5f, 1f, 1f, 1.5f, 2f };
-                Vent v = AddVent(sizes[_rng.Range(0, sizes.Length)], 20f, 999f);
-                v.Discovered = true;
-                Map.Reveal(v.Pos, 6f);
-                Emit(EventKind.Discovery, $"Tremor! A new {v.SizeName.ToLowerInvariant()} steam vent has opened.", v.Pos);
+                Vent v = AddVent(sizes[_rng.Range(0, sizes.Length)], near, 20f, 999f);
+                Announce(v, $"Tremor! A new {v.SizeName.ToLowerInvariant()} steam vent has opened.");
             }
 
-            int repairs = (int)MathF.Ceiling((100f - Ship.Hull) / Balance.ShipRepairAmount);
-            TopUp(Ore.Iron, Iron, repairs * Balance.ShipRepairIron + 10);
-            TopUp(Ore.Copper, Copper, repairs * Balance.ShipRepairCopper + 8);
+            TopUp(Ore.Iron, p => Repairs(p) * Balance.ShipRepairIron + 10 - p.Iron);
+            TopUp(Ore.Copper, p => Repairs(p) * Balance.ShipRepairCopper + 8 - p.Copper);
 
-            void TopUp(Ore ore, int stock, int wanted)
+            static int Repairs(Player p) => (int)MathF.Ceiling((100f - p.Ship.Hull) / Balance.ShipRepairAmount);
+
+            void TopUp(Ore ore, Func<Player, int> missing)
             {
-                if (stock + Deposits.Where(d => d.Ore == ore).Sum(d => d.Amount) >= wanted) return;
-                Deposit d = AddDeposit(ore, 20f, 999f);
-                d.Discovered = true;
-                Map.Reveal(d.Pos, 6f);
-                Emit(EventKind.Discovery, $"A meteorite has exposed new {ore.ToString().ToLowerInvariant()}.", d.Pos);
+                if (Deposits.Where(d => d.Ore == ore).Sum(d => d.Amount) >= active.Sum(p => Math.Max(0, missing(p)))) return;
+                Announce(AddDeposit(ore, near, 20f, 999f), $"A meteorite has exposed new {ore.ToString().ToLowerInvariant()}.");
+            }
+
+            void Announce(Entity e, string text)
+            {
+                if (quietly) return;
+                foreach (Player p in Players)
+                {
+                    p.Reported.Add(e.Id);
+                    p.Explored.Reveal(e.Pos, 6f);
+                }
+                Emit(EventKind.Discovery, text, e.Pos);
             }
         }
 
         private Vec2 RandomPoint() => new Vec2(_rng.Range(12f, WorldMap.Extent - 12f), _rng.Range(12f, WorldMap.Extent - 12f));
 
-        private Vec2 FindSite(float minFromShip, float maxFromShip, float clearance)
+        private float DistanceToShips(Vec2 p, Ship except = null)
+        {
+            float best = float.MaxValue;
+            foreach (Ship s in Ships)
+            {
+                if (s == except || s.Phase == Phase.Won) continue;
+                best = Math.Min(best, Vec2.Distance(p, s.Pos));
+                if (s.Phase == Phase.Hopping) best = Math.Min(best, Vec2.Distance(p, s.HopTo));
+            }
+            return best;
+        }
+
+        private Vec2 FindSite(Vec2 near, float min, float max, float clearance)
         {
             // About one site in six may sit where only an astronaut on foot can go.
             bool rover = !_rng.Chance(0.17f);
@@ -338,26 +394,34 @@ namespace PlanetX.Core
                 // Relax the wishes, never the need for the place to be reachable.
                 float relax = attempt < 1500 ? 1f : 0.4f;
                 Vec2 p = RandomPoint();
-                float d = Vec2.Distance(p, Ship.Pos);
-                if (d < Math.Max(minFromShip * relax, Balance.ShipRadius + 4f) || d > maxFromShip / relax) continue;
+                float d = Vec2.Distance(p, near);
+                if (d < min * relax || d > max / relax || DistanceToShips(p) < Balance.ShipRadius + 4f) continue;
                 if (!Map.InMainRegion(p, rover || attempt >= 1500)) continue;
                 if (Map.HasTree[WorldMap.CellIndex(p)] || !ClearOfThings(p, clearance * relax)) continue;
                 return p;
             }
-            return OpenSpotNear(Ship.Pos, Balance.ShipRadius + 6f, false);
+            return OpenSpotNear(near, Balance.ShipRadius + 6f, false);
         }
 
-        private Vec2 FindShipSite(Func<Vec2, bool> wish)
+        /// <summary>
+        /// A random place where a ship fits. <paramref name="wish"/> is met when it returns 0 or more; if no place
+        /// satisfies it, the one that comes closest wins.
+        /// </summary>
+        private Vec2 FindShipSite(Func<Vec2, float> wish)
         {
-            Vec2 fallback = Ship.Pos;
+            var best = new Vec2(WorldMap.Extent / 2, WorldMap.Extent / 2);
+            float bestScore = float.MinValue;
             for (int attempt = 0; attempt < 6000; attempt++)
             {
                 Vec2 p = RandomPoint();
-                if (!FlatAround(p, attempt < 4000 ? 7f : 5f) || !ClearOfThings(p, 10f)) continue;
-                fallback = p;
-                if (wish(p)) return p;
+                if (!FlatAround(p, attempt < 4000 ? 7f : 5f) || !ClearOfThings(p, 10f) || DistanceToShips(p) < Balance.ShipRadius * 4f) continue;
+                float score = wish(p);
+                if (score >= 0) return p;
+                if (score <= bestScore) continue;
+                bestScore = score;
+                best = p;
             }
-            return fallback;
+            return best;
         }
 
         private bool FlatAround(Vec2 centre, float radius)
@@ -411,23 +475,21 @@ namespace PlanetX.Core
 
         private void Emit(EventKind kind, string text, Vec2 pos, int playerId = 0) => Events.Enqueue(new GameEvent(kind, text, pos, playerId));
 
-        /// <summary>Fingerprint of the state. LAN peers can compare it to detect that they have drifted apart.</summary>
+        /// <summary>Fingerprint of the state, used to check that two copies of a game agree.</summary>
         public uint StateHash()
         {
             uint h = 2166136261;
             void Add(float v) => h = (h ^ (uint)BitConverter.ToInt32(BitConverter.GetBytes(v), 0)) * 16777619;
             Add(TickCount);
-            Add(Iron);
-            Add(Copper);
-            Add(Ship.Hull);
-            Add(Ship.Pos.X);
-            Add(Ship.Pos.Z);
-            foreach (Astronaut a in Astronauts) { Add(a.Pos.X); Add(a.Pos.Z); Add(a.RoverId); }
+            foreach (Player p in Players) { Add(p.Id); Add(p.Iron); Add(p.Copper); }
+            foreach (Ship s in Ships) { Add(s.Hull); Add(s.Pos.X); Add(s.Pos.Z); Add((int)s.Phase); }
+            foreach (Astronaut a in Astronauts) { Add(a.Pos.X); Add(a.Pos.Z); Add(a.RoverId); Add(a.Orders.Count); }
             foreach (Rover r in Rovers) { Add(r.Pos.X); Add(r.Pos.Z); Add(r.Health); }
             foreach (Battery b in Batteries) { Add(b.Charge); Add((int)b.Holder); Add(b.HolderId); }
             foreach (Generator g in Generators) { Add((int)g.Holder); Add(g.HolderId); }
             foreach (Vent v in Vents) Add(v.Steam);
             foreach (Deposit d in Deposits) Add(d.Amount);
+            foreach (Rock r in Rocks) Add(r.Id);
             return h;
         }
     }

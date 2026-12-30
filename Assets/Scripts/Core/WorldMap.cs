@@ -22,7 +22,7 @@ namespace PlanetX.Core
         public Decor(DecorKind kind, Vec2 pos, float scale, float heading) { Kind = kind; Pos = pos; Scale = scale; Heading = heading; }
     }
 
-    /// <summary>The planet surface: heights, passability, scenery and exploration. Fully determined by its seed.</summary>
+    /// <summary>The planet surface: heights, passability and scenery. Fully determined by its seed.</summary>
     public sealed class WorldMap
     {
         public const int Size = 120;          // cells per side
@@ -37,13 +37,9 @@ namespace PlanetX.Core
         public readonly Ground[] Cells = new Ground[Size * Size];
         public readonly bool[] Gravel = new bool[Size * Size];
         public readonly bool[] HasTree = new bool[Size * Size];
-        /// <summary>Cells covered by the ship. Changes whenever the ship relocates.</summary>
+        /// <summary>Cells covered by ships. Changes whenever a ship lands or leaves.</summary>
         public readonly bool[] Blocked = new bool[Size * Size];
-        public readonly bool[] Explored = new bool[Size * Size];
         public readonly List<Decor> Decor = new List<Decor>();
-
-        /// <summary>Goes up whenever <see cref="Explored"/> changes, so views know when to redraw.</summary>
-        public int ExploredVersion { get; private set; }
 
         private readonly bool[] _roverRegion = new bool[Size * Size];
         private readonly bool[] _walkRegion = new bool[Size * Size];
@@ -107,29 +103,14 @@ namespace PlanetX.Core
         /// <summary>True if the point belongs to the main area that everything important is placed in.</summary>
         public bool InMainRegion(Vec2 p, bool rover) => (rover ? _roverRegion : _walkRegion)[CellIndex(p)];
 
-        public void SetShipFootprint(Vec2 centre)
+        public void SetShipFootprints(IEnumerable<Ship> ships)
         {
             Array.Clear(Blocked, 0, Blocked.Length);
-            ForCellsWithin(centre, Balance.ShipRadius, i => Blocked[i] = true);
+            foreach (Ship ship in ships)
+                if (ship.Phase != Phase.Won) ForCellsWithin(ship.Pos, Balance.ShipRadius, i => Blocked[i] = true);
         }
 
-        // ---- Exploration ---------------------------------------------------------------------------------
-
-        public bool IsExplored(Vec2 p) => Explored[CellIndex(p)];
-
-        public void Reveal(Vec2 centre, float radius)
-        {
-            bool changed = false;
-            ForCellsWithin(centre, radius, i =>
-            {
-                if (Explored[i]) return;
-                Explored[i] = true;
-                changed = true;
-            });
-            if (changed) ExploredVersion++;
-        }
-
-        private static void ForCellsWithin(Vec2 centre, float radius, Action<int> visit)
+        public static void ForCellsWithin(Vec2 centre, float radius, Action<int> visit)
         {
             int x0 = CellCoord(centre.X - radius), x1 = CellCoord(centre.X + radius);
             int z0 = CellCoord(centre.Z - radius), z1 = CellCoord(centre.Z + radius);

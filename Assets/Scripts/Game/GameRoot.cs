@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using PlanetX.Core;
+using PlanetX.Net;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
@@ -15,7 +16,8 @@ namespace PlanetX.Game
     {
         private const string EdgeScrollKey = "EdgeScroll";
         private const int MenuSeed = 41;
-        private const int MaxMessages = 6;
+        private const int MaxMessages = 8;
+        private const string NameKey = "PlayerName";
 
         public struct Message
         {
@@ -29,7 +31,16 @@ namespace PlanetX.Game
         public PlayerControls Controls { get; private set; }
         public LanService Lan { get; private set; }
         public GameScreen State { get; private set; } = GameScreen.Menu;
-        public int Seed { get; private set; }
+        public int Seed => Session.Sim.Map.Seed;
+        /// <summary>Other people can be in this game, so it never pauses.</summary>
+        public bool Shared => Lan.Hosting || Session is LanClient;
+        /// <summary>Why the last game ended or could not be joined. Shown in the main menu.</summary>
+        public string Notice { get; set; }
+        public string PlayerName
+        {
+            get => PlayerPrefs.GetString(NameKey, "Pilot");
+            set => PlayerPrefs.SetString(NameKey, ServerBeacon.CleanName(value, "Pilot"));
+        }
         public readonly List<Message> Messages = new List<Message>();
         private Hud _hud;
 
@@ -80,22 +91,48 @@ namespace PlanetX.Game
 
         public void ShowMenu()
         {
-            Lan.StopAnnouncing();
-            Load(MenuSeed);
-            Session.Sim.Map.Reveal(Session.Sim.Ship.Pos, WorldMap.Extent * 2f);
-            World.SelectedId = 0;
+            Lan.LeaveGame();
             State = GameScreen.Menu;
+            Load(new LocalSession(MenuSeed));
+            Controls.Me.Explored.Reveal(Controls.Me.Ship.Pos, WorldMap.Extent * 2f);
+            World.SelectedId = 0;
         }
 
-        public void NewGame(int seed, bool visibleOnLan, string gameName)
+        public void NewGame(int seed, bool openToLan, string gameName)
         {
             Lan.StopBrowsing();
-            Load(seed);
+            Load(new LocalSession(seed, PlayerName));
             State = GameScreen.Playing;
             Controls.Focus(Controls.Pilot);
-            if (visibleOnLan) Lan.StartAnnouncing(gameName, seed);
+            if (openToLan) OpenToLan(gameName);
             Say(EventKind.Warning, "You have crash-landed. Charge all six batteries and repair the hull to get home.");
             Say(EventKind.Info, "Tip: board the rover (B), take batteries from the ship, then find a steam vent.");
+        }
+
+        /// <summary>Lets other PCs on the network see and join the current game.</summary>
+        public void OpenToLan(string gameName)
+        {
+            if (!(Session is LocalSession local)) return;
+            Lan.Host(local, gameName);
+            Say(Lan.Hosting ? EventKind.Good : EventKind.Warning, Lan.Hosting ? $"Open on the LAN as \"{gameName}\". Others can join now." : Lan.Error);
+        }
+
+        public void CloseToLan()
+        {
+            Lan.StopHosting();
+            Say(EventKind.Info, "Closed to the LAN. You are playing alone again.");
+        }
+
+        /// <summary>The host has let us in: show the shared planet.</summary>
+        private void EnterJoinedGame(LanClient client)
+        {
+            Notice = null;
+            _hud.CloseDialogs();
+            Load(client);
+            State = GameScreen.Playing;
+            Controls.Focus(Controls.Pilot);
+            Say(EventKind.Warning, "You have crash-landed, and you are not alone on this planet.");
+            Say(EventKind.Info, "Steam vents and ore belong to whoever gets there first.");
         }
 
         public void SetPaused(bool paused)
@@ -112,29 +149,34 @@ namespace PlanetX.Game
 #endif
         }
 
-        private void Load(int seed)
+        private void Load(IGameSession session)
         {
             if (World != null) Destroy(World.gameObject);
-            Seed = seed;
             Messages.Clear();
-            Session = new LocalSession(seed);
+            Session = session;
             World = WorldView.Create(Session, Rig.transform);
             Controls = new PlayerControls(Session, World, Rig);
-            Rig.LookAt(Session.Sim.Ship.Pos, true);
+            Rig.LookAt(Controls.Me.Ship.Pos, true);
             Rig.SetLift(0);
             Rig.ResetView();
         }
 
         private void Say(EventKind kind, string text) =>
-            Messages.Add(new Message { Event = new GameEvent(kind, text, Session.Sim.Ship.Pos, 0), Time = Time.unscaledTime });
+            Messages.Add(new Message { Event = new GameEvent(kind, text, Controls.Me.Ship.Pos, 0), Time = Time.unscaledTime });
 
         // ---- Every frame ---------------------------------------------------------------------------------
 
         private void Update()
         {
-            Lan.Update();
-            KeepPointerInside();
             _hud.RunDeferred();
+            UpdateJoining();
+            if (Session is LanClient client && client.State == ClientState.Ended)
+            {
+                Notice = client.EndReason;
+                _hud.CloseDialogs();
+                ShowMenu();
+            }
+            KeepPointerInside();
             float panel = State == GameScreen.Menu ? 0f : _hud.PanelPixels;
 
             if (State == GameScreen.Menu)
@@ -157,13 +199,32 @@ namespace PlanetX.Game
                     Rig.StopEdgeScroll();
                 }
                 // A solo game stops while a dialog is open. A LAN game never may.
-                if (State == GameScreen.Playing && !_hud.DialogOpen) Session.Advance(Time.deltaTime);
+                if (Shared || State == GameScreen.Playing && !_hud.DialogOpen) Session.Advance(Time.unscaledDeltaTime);
             }
+            Lan.Update();
 
             CollectEvents();
             World.Refresh();
             FollowFlight();
             Rig.Refresh(World, panel);
+        }
+
+        /// <summary>Follows an attempt to join from the menu until the host lets us in or it fails.</summary>
+        private void UpdateJoining()
+        {
+            LanClient joining = Lan.Joining;
+            if (joining == null) return;
+            joining.Advance(Time.unscaledDeltaTime);
+            if (joining.State == ClientState.Playing)
+            {
+                Lan.JoinFinished();
+                EnterJoinedGame(joining);
+            }
+            else if (joining.State == ClientState.Ended)
+            {
+                Notice = joining.EndReason;
+                Lan.CancelJoin();
+            }
         }
 
         /// <summary>In full screen, stops the pointer from slipping onto a second monitor while scrolling at the edge.</summary>
@@ -176,11 +237,11 @@ namespace PlanetX.Game
 
         private void CollectEvents()
         {
-            Queue<GameEvent> events = Session.Sim.Events;
+            Queue<GameEvent> events = Session.Events;
             while (events.Count > 0)
             {
                 GameEvent e = events.Dequeue();
-                if (State == GameScreen.Menu || e.PlayerId != 0 && e.PlayerId != Session.LocalPlayerId) continue;
+                if (State == GameScreen.Menu) continue;
                 Messages.Add(new Message { Event = e, Time = Time.unscaledTime });
                 if (Messages.Count > MaxMessages) Messages.RemoveAt(0);
             }
@@ -190,24 +251,24 @@ namespace PlanetX.Game
 
         private void FollowFlight()
         {
-            Simulation sim = Session.Sim;
-            if (sim.Phase == Phase.Hopping)
+            Ship ship = Controls.Me.Ship;
+            if (ship.Phase == Phase.Hopping)
             {
-                float f = Mathf.InverseLerp(0.2f, 0.85f, sim.PhaseTime / Balance.HopSeconds);
-                Rig.LookAt(Vec2.Lerp(sim.HopFrom, sim.HopTo, Mathf.SmoothStep(0, 1, f)));
-                Rig.SetLift(22f * Mathf.Sin(Mathf.PI * Mathf.Clamp01(sim.PhaseTime / Balance.HopSeconds)));
+                float f = Mathf.InverseLerp(0.2f, 0.85f, ship.PhaseTime / Balance.HopSeconds);
+                Rig.LookAt(Vec2.Lerp(ship.HopFrom, ship.HopTo, Mathf.SmoothStep(0, 1, f)));
+                Rig.SetLift(22f * Mathf.Sin(Mathf.PI * Mathf.Clamp01(ship.PhaseTime / Balance.HopSeconds)));
             }
-            else if (sim.Phase == Phase.Launching)
+            else if (ship.Phase == Phase.Launching)
             {
-                Rig.LookAt(sim.Ship.Pos);
-                Rig.SetLift(Mathf.Min(45f, 1.2f * Mathf.Pow(Mathf.Max(0, sim.PhaseTime - 1.5f), 2.2f)));
+                Rig.LookAt(ship.Pos);
+                Rig.SetLift(Mathf.Min(45f, 1.2f * Mathf.Pow(Mathf.Max(0, ship.PhaseTime - 1.5f), 2.2f)));
             }
             else
             {
                 Rig.SetLift(0);
                 if (_lastPhase == Phase.Hopping) Controls.Focus(Controls.Pilot);
             }
-            _lastPhase = sim.Phase;
+            _lastPhase = ship.Phase;
         }
     }
 }

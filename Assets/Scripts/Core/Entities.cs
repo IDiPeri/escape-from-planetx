@@ -9,6 +9,8 @@ namespace PlanetX.Core
     public abstract class Entity
     {
         public int Id;
+        /// <summary>The player this belongs to, or 0 for things that belong to nobody.</summary>
+        public int OwnerId;
         public Vec2 Pos;
         public virtual float Radius => 0.6f;
     }
@@ -22,8 +24,7 @@ namespace PlanetX.Core
 
     public sealed class Astronaut : Unit
     {
-        public int PlayerId;
-        public string Name = "Pilot";
+        public int PlayerId => OwnerId;
         /// <summary>Id of the rover being driven, or 0 when on foot.</summary>
         public int RoverId;
         public readonly LinkedList<Order> Orders = new LinkedList<Order>();
@@ -50,8 +51,35 @@ namespace PlanetX.Core
     {
         public float Hull = Balance.StartingHull;
         public float Heading;
+        public Phase Phase = Phase.Playing;
+        /// <summary>Seconds since <see cref="Phase"/> began.</summary>
+        public float PhaseTime;
+        public Vec2 HopFrom, HopTo;
+        /// <summary>Failed launches so far.</summary>
+        public int Hops;
+        /// <summary>Seconds the player spent on the planet, set on escape.</summary>
+        public float EscapeTime;
+        /// <summary>The rover was close enough to be clamped on before take-off.</summary>
+        public bool RoverAboard;
         public override float Radius => Balance.ShipRadius;
         public bool HullSound => Hull >= 99.9f;
+    }
+
+    /// <summary>What a ship is doing.</summary>
+    public enum Phase : byte { Playing, Launching, Hopping, Won }
+
+    /// <summary>One person's game: their ship, their materials and what they have seen.</summary>
+    public sealed class Player
+    {
+        public int Id;
+        public string Name;
+        /// <summary>False while a LAN player is away. Their things stay where they are.</summary>
+        public bool Connected = true;
+        public int Iron, Copper;
+        public Ship Ship;
+        public readonly Exploration Explored = new Exploration();
+        /// <summary>Vents and deposits already reported to this player.</summary>
+        internal readonly HashSet<int> Reported = new HashSet<int>();
     }
 
     /// <summary>Something that can be carried, stored or left on the ground.</summary>
@@ -87,7 +115,6 @@ namespace PlanetX.Core
         public float Steam;
         /// <summary>Seconds an uncapped vent takes to blow itself out.</summary>
         public float Lifetime;
-        public bool Discovered;
         public override float Radius => 1.2f;
         public bool Active => Steam > 0f;
         /// <summary>Batteries per second. Bigger vents push harder.</summary>
@@ -102,7 +129,6 @@ namespace PlanetX.Core
         public Ore Ore;
         public int Amount;
         public int InitialAmount;
-        public bool Discovered;
         public override float Radius => 1f;
     }
 

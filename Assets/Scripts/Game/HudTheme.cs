@@ -15,7 +15,7 @@ namespace PlanetX.Game
         public static readonly Color Warn = new Color(0.95f, 0.68f, 0.32f);
         public static readonly Color Bad = new Color(0.90f, 0.36f, 0.36f);
 
-        public readonly GUIStyle Title, Heading, Label, Small, Value, Button, SmallButton, DangerButton, Field, Toggle, BigTitle, Centered;
+        public readonly GUIStyle Title, Heading, Label, Small, Value, Button, SmallButton, DangerButton, Field, Toggle, BigTitle, Centered, NameTag;
 
         // Must be created inside OnGUI, where GUI.skin exists.
         public HudTheme()
@@ -28,6 +28,7 @@ namespace PlanetX.Game
             Heading = new GUIStyle(Tinted(Label, 12, Accent)) { fontStyle = FontStyle.Bold };
             Title = new GUIStyle(Tinted(Label, 18, TextColor)) { fontStyle = FontStyle.Bold };
             BigTitle = new GUIStyle(Tinted(Label, 44, TextColor)) { fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
+            NameTag = new GUIStyle(Label) { fontSize = 12, alignment = TextAnchor.MiddleCenter, wordWrap = false, clipping = TextClipping.Clip };
             Centered = new GUIStyle(Label) { alignment = TextAnchor.MiddleCenter };
 
             Button = MakeButton(14, 28, new Color(0.14f, 0.19f, 0.26f), new Color(0.20f, 0.29f, 0.38f), new Color(0.27f, 0.42f, 0.54f));

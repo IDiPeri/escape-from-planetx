@@ -20,7 +20,7 @@ namespace PlanetX.Game
             return new Vector3(Mathf.Cos(a) * 1.75f, 0.05f, Mathf.Sin(a) * 1.75f);
         }
 
-        public static Mesh Astronaut()
+        public static Mesh Astronaut(Color trim)
         {
             var k = new MeshKit { Scale = 1.25f };
             foreach (float side in new[] { -1f, 1f })
@@ -30,7 +30,7 @@ namespace PlanetX.Game
                 k.Box(new Vector3(0.38f * side, 0.9f, 0.08f), new Vector3(0.16f, 0.55f, 0.2f), Palette.Suit);
             }
             k.Wedge(new Vector3(0, 0.98f, 0), new Vector3(0.56f, 0.66f, 0.36f), 0.85f, 0.9f, Palette.Suit);
-            k.Box(new Vector3(0, 1.0f, -0.28f), new Vector3(0.44f, 0.56f, 0.24f), Palette.Trim);
+            k.Box(new Vector3(0, 1.0f, -0.28f), new Vector3(0.44f, 0.56f, 0.24f), trim);
             k.Blob(new Vector3(0, 1.52f, 0), new Vector3(0.27f, 0.28f, 0.27f), Palette.Suit, 0, 0, 8, 6);
             k.Blob(new Vector3(0, 1.53f, 0.12f), new Vector3(0.2f, 0.17f, 0.2f), MeshKit.Lit(Palette.Window * 0.8f), 0, 0, 8, 6);
             // Pickaxe across the back.
@@ -40,7 +40,7 @@ namespace PlanetX.Game
             return k.Build("Astronaut");
         }
 
-        public static Mesh Rover()
+        public static Mesh Rover(Color trim)
         {
             var k = new MeshKit();
             foreach (float side in new[] { -1f, 1f })
@@ -53,11 +53,11 @@ namespace PlanetX.Game
             // Open cargo bed at the back.
             k.Box(new Vector3(-1.0f, 1.12f, -1.0f), new Vector3(0.1f, 0.4f, 2.1f), Palette.Hull);
             k.Box(new Vector3(1.0f, 1.12f, -1.0f), new Vector3(0.1f, 0.4f, 2.1f), Palette.Hull);
-            k.Box(new Vector3(0, 1.12f, -2.05f), new Vector3(2.1f, 0.4f, 0.1f), Palette.Trim);
+            k.Box(new Vector3(0, 1.12f, -2.05f), new Vector3(2.1f, 0.4f, 0.1f), trim);
             // Cab.
             k.Wedge(new Vector3(0, 1.4f, 1.0f), new Vector3(1.9f, 0.95f, 1.6f), 0.8f, 0.7f, Palette.Hull);
             k.Wedge(new Vector3(0, 1.45f, 1.08f), new Vector3(1.6f, 0.75f, 1.62f), 0.78f, 0.66f, MeshKit.Lit(Palette.Window * 0.45f));
-            k.Box(new Vector3(0, 1.9f, 0.95f), new Vector3(1.1f, 0.08f, 0.8f), Palette.Trim);
+            k.Box(new Vector3(0, 1.9f, 0.95f), new Vector3(1.1f, 0.08f, 0.8f), trim);
             foreach (float side in new[] { -1f, 1f })
                 k.Box(new Vector3(0.7f * side, 0.85f, 2.12f), new Vector3(0.35f, 0.2f, 0.08f), MeshKit.Lit(Palette.Lamp));
             k.Cone(new Vector3(-0.7f, 1.8f, 0.4f), new Vector3(-0.7f, 3.0f, 0.3f), 0.03f, 0.02f, 4, Palette.Hull);
@@ -65,19 +65,19 @@ namespace PlanetX.Game
             return k.Build("Rover");
         }
 
-        public static Mesh Ship()
+        public static Mesh Ship(Color trim)
         {
             var k = new MeshKit();
             k.Cone(new Vector3(0, 0.3f, 0), new Vector3(0, 1.3f, 0), 1.5f, 0.9f, 12, Palette.Tyre);
             k.Cone(new Vector3(0, 1.3f, 0), new Vector3(0, 2.6f, 0), 1.7f, 2.2f, 12, Palette.HullDark);
             k.Cone(new Vector3(0, 2.6f, 0), new Vector3(0, 5.9f, 0), 2.2f, 2.0f, 12, Palette.Hull);
-            k.Cone(new Vector3(0, 5.9f, 0), new Vector3(0, 6.2f, 0), 2.05f, 1.95f, 12, Palette.Trim);
+            k.Cone(new Vector3(0, 5.9f, 0), new Vector3(0, 6.2f, 0), 2.05f, 1.95f, 12, trim);
             k.Cone(new Vector3(0, 6.2f, 0), new Vector3(0, 8.5f, 0), 1.9f, 1.0f, 12, Palette.Hull);
-            k.Cone(new Vector3(0, 8.5f, 0), new Vector3(0, ShipHeight, 0), 1.0f, 0f, 12, Palette.Trim);
+            k.Cone(new Vector3(0, 8.5f, 0), new Vector3(0, ShipHeight, 0), 1.0f, 0f, 12, trim);
             for (int i = 0; i < 4; i++)
             {
                 k.Rotation = Quaternion.Euler(0, 45 + i * 90, 0);
-                k.Wedge(new Vector3(0, 1.9f, 2.7f), new Vector3(0.3f, 3.2f, 1.9f), 1f, 0.35f, Palette.Trim);
+                k.Wedge(new Vector3(0, 1.9f, 2.7f), new Vector3(0.3f, 3.2f, 1.9f), 1f, 0.35f, trim);
                 k.Cone(new Vector3(0, 0f, 3.5f), new Vector3(0, 0.5f, 3.5f), 0.55f, 0.3f, 8, Palette.HullDark);
                 k.Rotation = Quaternion.Euler(0, i * 90, 0);
                 k.Blob(new Vector3(0, 7.1f, 1.45f), new Vector3(0.42f, 0.42f, 0.25f), MeshKit.Lit(Palette.Window * 0.8f), 0, 0, 8, 4);
@@ -111,12 +111,12 @@ namespace PlanetX.Game
             return k.Build("Crash site");
         }
 
-        public static Mesh Generator()
+        public static Mesh Generator(Color trim)
         {
             var k = new MeshKit();
             k.Cone(new Vector3(0, 0.05f, 0), new Vector3(0, 0.45f, 0), 1.3f, 1.1f, 10, Palette.HullDark);
             k.Cone(new Vector3(0, 0.45f, 0), new Vector3(0, 1.15f, 0), 0.85f, 0.7f, 10, Palette.Hull);
-            k.Cone(new Vector3(0, 1.15f, 0), new Vector3(0, 1.3f, 0), 0.75f, 0.75f, 10, Palette.Trim);
+            k.Cone(new Vector3(0, 1.15f, 0), new Vector3(0, 1.3f, 0), 0.75f, 0.75f, 10, trim);
             for (int i = 0; i < Balance.GeneratorSlots; i++)
             {
                 Vector3 s = GeneratorSlot(i);
@@ -138,11 +138,11 @@ namespace PlanetX.Game
             return k.Build("Turbine");
         }
 
-        public static Mesh Battery()
+        public static Mesh Battery(Color trim)
         {
             var k = new MeshKit();
             k.Box(new Vector3(0, 0.42f, 0), new Vector3(0.56f, 0.76f, 0.5f), Palette.HullDark);
-            k.Box(new Vector3(0, 0.84f, 0), new Vector3(0.6f, 0.08f, 0.54f), Palette.Trim);
+            k.Box(new Vector3(0, 0.84f, 0), new Vector3(0.6f, 0.08f, 0.54f), trim);
             k.Cone(new Vector3(-0.16f, 0.88f, -0.14f), new Vector3(-0.16f, 0.98f, -0.14f), 0.06f, 0.06f, 6, Palette.Hull);
             k.Cone(new Vector3(0.16f, 0.88f, -0.14f), new Vector3(0.16f, 0.98f, -0.14f), 0.06f, 0.06f, 6, Palette.Hull);
             return k.Build("Battery");

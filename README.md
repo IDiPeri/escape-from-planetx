@@ -29,25 +29,39 @@ You can launch early, but the ship only hops to a random place, probably takes d
 | 1 / 2 / 3 | Go to pilot, rover, ship |
 | B, X, Space, Esc | Board or leave the rover, stop, pause, menu |
 
+## Play together on a LAN
+
+1. **Host:** tick **Open this game to the local network** when you start, or press Esc during a game and choose
+   **Open to LAN**.
+2. **Everyone else:** choose **LAN games** in the main menu and click **Join**.
+
+Everyone crash-lands in a ship of their own, far from the others. The game does not pause while it is open to the LAN, and
+it ends for everybody when the host leaves. Nobody listed? See
+[the setup guide](docs/setup-guide.md#9-play-on-a-lan).
+
 ## How the code is organised
 
 | Folder | Contents |
 |---|---|
 | `Assets/Scripts/Core` | All rules and state. No Unity code. Numbers to tune are in `Balance.cs`. |
-| `Assets/Scripts/Net` | LAN server discovery over UDP port 47810 |
+| `Assets/Scripts/Net` | Finding, hosting and joining games on the LAN |
 | `Assets/Scripts/Game` | Graphics, camera, input and interface. It reads the state and sends commands. |
 | `Assets/Editor` | Project setup and the **Planet X** menu |
-| `Assets/Tests` | Tests for the rules and for LAN discovery |
+| `Assets/Tests` | Tests for the rules and for LAN games |
 
 There are no imported models. All shapes are built in `Models.cs`.
 
-## LAN status
+## How LAN games work
 
-The game is single player. These parts are ready for multiplayer:
+- **One PC hosts.** Its simulation decides everything. The others send their `Command`s and get the state back ten times
+  a second. See `LanHost.cs`, `LanClient.cs` and `Simulation.Snapshot.cs`.
+- **Finding a game:** the host announces it over UDP port 47810.
+- **Joining:** TCP port 47811, or any free port if that one is taken. The announcement says which.
+- **Each player has their own** ship, rover, batteries, generators, materials and map. Vents and ore are shared.
+- **New ships land at a random place**, at least 70 m from every other ship if the map has room
+  (`Balance.JoinMinDistance`). Up to four can play (`Balance.MaxPlayers`).
+- **If you leave, your things stay.** Join again from the same PC and you get them back, as long as the host keeps the
+  game open and nobody needed your place in a full game.
+- **All PCs need the same version.** Raise `ServerBeacon.ProtocolVersion` when you change what is sent.
 
-- **Discovery works.** A game can announce itself, and **LAN games** in the main menu lists the ones it hears.
-- **Everything a player does is a `Command`** that can be sent over a network.
-- **The simulation runs in fixed steps from a seed** and supports several astronauts.
-- **`IGameSession`** is the place to add a LAN host and a LAN client.
-
-Still to do: the connection between host and client, joining, and keeping clients in step.
+The connection is not encrypted and there is no password, so open games only on networks you trust.

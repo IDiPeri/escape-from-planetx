@@ -128,7 +128,7 @@ Choose **Assets > Open C# Project** in Unity. Visual Studio opens the solution w
 | Project | Contents |
 |---|---|
 | `PlanetX.Core` | The game rules. Plain C#, no Unity code. |
-| `PlanetX.Net` | LAN server discovery |
+| `PlanetX.Net` | Finding, hosting and joining games on the LAN |
 | `PlanetX.Game` | Graphics, camera, controls and interface |
 | `PlanetX.Editor` | Project setup and the build menu |
 | `PlanetX.Tests` | Automated tests |
@@ -190,6 +190,24 @@ It prints nothing. Look at the end of `build.log` for `Built Builds/Windows/Esca
 - **In Unity:** open **Window > General > Test Runner**, choose the **EditMode** tab and click **Run All**.
 - **In Visual Studio:** open **Test > Test Explorer** and run them there. Unity must be open.
 
+## 9. Play on a LAN
+
+1. Build the game again and copy the **whole** `Builds\Windows` folder to every PC. All of them need the same build.
+2. On one PC, choose **New expedition**, tick **Open this game to the local network** and click **Start**. In a running
+   game, press Esc and choose **Open to LAN** instead.
+3. Windows may ask whether the game may use the network. Allow **private networks**.
+4. On the other PCs, choose **LAN games**. The game appears within a few seconds. Click **Join**.
+
+To try it on one PC, start `EscapeFromPlanetX.exe` twice.
+
+**The game is not in the list, or the host does not answer**
+
+- Both PCs must be on the same network. Guest Wi-Fi often keeps devices apart, and a VPN can get in the way.
+- On both PCs, check **Settings > Network & internet**, open your connection and make sure it is a **Private network**.
+- On both PCs, search the Start menu for **Allow an app through Windows Firewall** and check that the game is ticked under
+  **Private**. It uses UDP port 47810 to find games and TCP port 47811 to play.
+- Try the address: the host presses Esc to see it, and you type it under **LAN games**.
+
 ---
 
 ## Troubleshooting
@@ -223,8 +241,8 @@ Close Unity, delete the `Library` folder in the project and open it again. Unity
 is stored in it.
 
 **Windows Firewall asks about the game**
-That happens only if you open **LAN games** or announce your game. Allow it on private networks if you want discovery to
-work. Otherwise you can refuse.
+That happens only if you open **LAN games** or open your own game to the LAN. Allow it on private networks to play
+together. If you play alone, you can refuse.
 
 ---
 

@@ -18,6 +18,8 @@ namespace PlanetX.Game
             public Renderer[] Bars;
             public Transform Extra;
             public ParticleSystem Particles;
+            public Light EngineLight;
+            public Transform CrashSite;
         }
 
         private static readonly int ColorId = Shader.PropertyToID("_Color");
@@ -34,20 +36,19 @@ namespace PlanetX.Game
         private Simulation _sim;
         private Transform _camera;
         private Material _solid, _steam, _glow, _ring;
-        private Mesh _astronautMesh, _roverMesh, _generatorMesh, _turbineMesh, _batteryMesh, _ventMesh, _ironMesh, _copperMesh, _rockMesh, _quadMesh;
+        private readonly Dictionary<string, Mesh> _playerMeshes = new Dictionary<string, Mesh>();
+        private Mesh _turbineMesh, _crashMesh, _ventMesh, _ironMesh, _copperMesh, _rockMesh, _quadMesh;
         private readonly Mesh[] _barMeshes = new Mesh[5];
         private Texture2D _fog;
         private Color32[] _fogPixels;
         private int _fogVersion = -1;
-        private View _ship;
-        private Transform _crashSite;
-        private Light _engineLight;
         private GroundRing _selection, _orderMark;
         private float _orderMarkTime = -10f;
         private Vec2 _orderMarkPos;
         private Color _orderMarkColor;
 
         public IEnumerable<View> Views => _views.Values;
+        private Player Me => _sim.FindPlayer(_session.LocalPlayerId);
         /// <summary>Entity id to outline, or 0.</summary>
         public int SelectedId { get; set; }
 
@@ -81,11 +82,8 @@ namespace PlanetX.Game
             _ring.SetFloat("_Soft", 0f);
             _ring.SetFloat("_Dst", 10f);
 
-            _astronautMesh = Own(Models.Astronaut());
-            _roverMesh = Own(Models.Rover());
-            _generatorMesh = Own(Models.Generator());
             _turbineMesh = Own(Models.Turbine());
-            _batteryMesh = Own(Models.Battery());
+            _crashMesh = Own(Models.CrashSite());
             for (int i = 0; i < 5; i++) _barMeshes[i] = Own(Models.BatteryBar(i));
             _ventMesh = Own(Models.Vent());
             _ironMesh = Own(Models.Deposit(Ore.Iron));
@@ -101,7 +99,6 @@ namespace PlanetX.Game
                     Part("Scenery", Own(TerrainBuilder.Scenery(_sim.Map, x, z)), _solid, transform);
                 }
 
-            BuildShip();
             _selection = new GroundRing(Part("Selection", null, _ring, transform), Own(new Mesh { name = "Selection" }));
             _orderMark = new GroundRing(Part("Order", null, _ring, transform), Own(new Mesh { name = "Order" }));
             Refresh();
@@ -139,32 +136,44 @@ namespace PlanetX.Game
 
         private void RefreshFog()
         {
-            if (_fogVersion == _sim.Map.ExploredVersion) return;
-            _fogVersion = _sim.Map.ExploredVersion;
+            Exploration explored = Me.Explored;
+            if (_fogVersion == explored.Version) return;
+            _fogVersion = explored.Version;
             for (int i = 0; i < _fogPixels.Length; i++)
-                _fogPixels[i] = _sim.Map.Explored[i] ? new Color32(255, 255, 255, 255) : new Color32(0, 0, 0, 255);
+                _fogPixels[i] = explored.Cells[i] ? new Color32(255, 255, 255, 255) : new Color32(0, 0, 0, 255);
             _fog.SetPixels32(_fogPixels);
             _fog.Apply(false);
         }
 
         // ---- Building views ------------------------------------------------------------------------------
 
-        private void BuildShip()
+        /// <summary>A mesh in its owner's colour. Players with the same colour share it.</summary>
+        private Mesh PlayerMesh(string meshName, Entity owned, System.Func<Color, Mesh> build)
         {
-            _ship = Add(_sim.Ship, "Ship", Own(Models.Ship()), 4.2f);
-            _crashSite = Part("Crash site", Own(Models.CrashSite()), _solid, transform).transform;
+            Color trim = Palette.OfPlayer(owned.OwnerId);
+            string key = meshName + trim;
+            if (!_playerMeshes.TryGetValue(key, out Mesh mesh)) _playerMeshes[key] = mesh = Own(build(trim));
+            return mesh;
+        }
+
+        private View BuildShip(Ship ship)
+        {
+            View view = Add(ship, "Ship", PlayerMesh("Ship", ship, Models.Ship), 4.2f);
+            view.CrashSite = Part("Crash site", _crashMesh, _solid, transform).transform;
             var flame = new GameObject("Engine");
-            flame.transform.SetParent(_ship.Root, false);
+            flame.transform.SetParent(view.Root, false);
             flame.transform.localPosition = new Vector3(0, 0.3f, 0);
             flame.transform.localRotation = Quaternion.Euler(90, 0, 0);
-            _ship.Particles = MakeParticles(flame, _glow, new Color(1f, 0.62f, 0.25f, 0.5f), 0.9f, 14f, 2.4f, 0.9f, 10f);
-            _engineLight = new GameObject("Engine light").AddComponent<Light>();
-            _engineLight.transform.SetParent(_ship.Root, false);
-            _engineLight.transform.localPosition = new Vector3(0, -1f, 0);
-            _engineLight.type = LightType.Point;
-            _engineLight.color = new Color(1f, 0.6f, 0.3f);
-            _engineLight.range = 30f;
-            _engineLight.intensity = 0f;
+            view.Particles = MakeParticles(flame, _glow, new Color(1f, 0.62f, 0.25f, 0.5f), 0.9f, 14f, 2.4f, 0.9f, 10f);
+            Light glow = new GameObject("Engine light").AddComponent<Light>();
+            glow.transform.SetParent(view.Root, false);
+            glow.transform.localPosition = new Vector3(0, -1f, 0);
+            glow.type = LightType.Point;
+            glow.color = new Color(1f, 0.6f, 0.3f);
+            glow.range = 30f;
+            glow.intensity = 0f;
+            view.EngineLight = glow;
+            return view;
         }
 
         private View Add(Entity entity, string viewName, Mesh mesh, float pickRadius)
@@ -180,10 +189,12 @@ namespace PlanetX.Game
             if (_views.TryGetValue(e.Id, out View view)) return view;
             switch (e)
             {
+                case Ship ship:
+                    return BuildShip(ship);
                 case Astronaut _:
-                    return Add(e, "Astronaut", _astronautMesh, 1.3f);
+                    return Add(e, "Astronaut", PlayerMesh("Astronaut", e, Models.Astronaut), 1.3f);
                 case Rover _:
-                    view = Add(e, "Rover", _roverMesh, 2.2f);
+                    view = Add(e, "Rover", PlayerMesh("Rover", e, Models.Rover), 2.2f);
                     var lamp = new GameObject("Headlight").AddComponent<Light>();
                     lamp.transform.SetParent(view.Root, false);
                     lamp.transform.localPosition = new Vector3(0, 1.3f, 2.2f);
@@ -196,11 +207,11 @@ namespace PlanetX.Game
                     view.Extra = lamp.transform;
                     return view;
                 case Generator _:
-                    view = Add(e, "Generator", _generatorMesh, 1.5f);
+                    view = Add(e, "Generator", PlayerMesh("Generator", e, Models.Generator), 1.5f);
                     view.Extra = Part("Turbine", _turbineMesh, _solid, view.Root).transform;
                     return view;
                 case Battery _:
-                    view = Add(e, "Battery", _batteryMesh, 0.75f);
+                    view = Add(e, "Battery", PlayerMesh("Battery", e, Models.Battery), 0.75f);
                     view.Bars = new Renderer[5];
                     for (int i = 0; i < 5; i++) view.Bars[i] = Part("Bar", _barMeshes[i], _solid, view.Root);
                     Renderer halo = Part("Halo", _quadMesh, _glow, view.Root);
@@ -278,7 +289,7 @@ namespace PlanetX.Game
         {
             RefreshFog();
             RemoveMissing();
-            RefreshShip();
+            foreach (Ship s in _sim.Ships) RefreshShip(s);
             foreach (Rover r in _sim.Rovers) RefreshRover(r);
             foreach (Astronaut a in _sim.Astronauts) RefreshAstronaut(a);
             foreach (Vent v in _sim.Vents) RefreshVent(v);
@@ -286,7 +297,7 @@ namespace PlanetX.Game
             foreach (Rock r in _sim.Rocks)
             {
                 View view = Ensure(r);
-                SetVisible(view, _sim.Map.IsExplored(r.Pos), false);
+                SetVisible(view, Me.Explored.Knows(r.Pos), false);
                 view.Root.position = GroundPoint(r.Pos);
             }
             foreach (Generator g in _sim.Generators) RefreshGenerator(g);
@@ -302,6 +313,7 @@ namespace PlanetX.Game
             foreach (int id in _gone)
             {
                 Destroy(_views[id].Root.gameObject);
+                if (_views[id].CrashSite != null) Destroy(_views[id].CrashSite.gameObject);
                 _views.Remove(id);
             }
         }
@@ -312,15 +324,21 @@ namespace PlanetX.Game
             view.Pickable = visible && pickable;
         }
 
-        private void RefreshShip()
+        /// <summary>Our own things are always visible, other players' only on ground we have explored.</summary>
+        private bool Seen(Entity e, Vec2 pos) => e.OwnerId == _session.LocalPlayerId || Me.Explored.Knows(pos);
+
+        /// <summary>A timer from the simulation, smoothed between two known states.</summary>
+        private float Smooth(float time) => Mathf.Max(0f, time - _session.StepSeconds * (1f - _session.Interpolation));
+
+        private void RefreshShip(Ship ship)
         {
-            Ship ship = _sim.Ship;
-            float t = _sim.PhaseTime;
+            View view = Ensure(ship);
+            float t = Smooth(ship.PhaseTime);
             Vec2 pos = ship.Pos;
             float altitude = 0, thrust = 0;
             // The worse the hull, the more the ship leans.
             float lean = Mathf.Lerp(0f, 22f, 1f - ship.Hull / 100f);
-            switch (_sim.Phase)
+            switch (ship.Phase)
             {
                 case Phase.Launching:
                     altitude = 1.6f * Mathf.Pow(Mathf.Max(0, t - 1.5f), 2.4f);
@@ -332,31 +350,35 @@ namespace PlanetX.Game
                 case Phase.Hopping:
                     float f = Mathf.Clamp01(t / Balance.HopSeconds);
                     float across = Mathf.SmoothStep(0, 1, Mathf.InverseLerp(0.2f, 0.85f, f));
-                    pos = Vec2.Lerp(_sim.HopFrom, _sim.HopTo, across);
+                    pos = Vec2.Lerp(ship.HopFrom, ship.HopTo, across);
                     altitude = 38f * Mathf.Sin(Mathf.PI * f);
                     lean = Mathf.Lerp(lean, 0, f * 4f) + 14f * Mathf.Sin(f * 23f) * Mathf.Sin(Mathf.PI * f); // sputtering
                     thrust = f < 0.55f ? 1f : 0.35f;
                     break;
             }
 
-            _ship.Root.gameObject.SetActive(_sim.Phase != Phase.Won);
-            _ship.Pickable = _sim.Phase == Phase.Playing;
-            _ship.Root.position = GroundPoint(pos) + new Vector3(0, altitude - lean * 0.02f, 0);
-            _ship.Root.rotation = Quaternion.Euler(0, ship.Heading, 0) * Quaternion.Euler(lean, 0, 0);
-            _ship.PickCentre = _ship.Root.position + Vector3.up * 4f;
-            _crashSite.position = GroundPoint(ship.Pos);
-            ParticleSystem.EmissionModule emission = _ship.Particles.emission;
+            bool visible = ship.Phase != Phase.Won && Seen(ship, pos);
+            SetVisible(view, visible, ship.Phase == Phase.Playing);
+            view.CrashSite.gameObject.SetActive(Seen(ship, ship.Pos));
+            view.Root.position = GroundPoint(pos) + new Vector3(0, altitude - lean * 0.02f, 0);
+            view.Root.rotation = Quaternion.Euler(0, ship.Heading, 0) * Quaternion.Euler(lean, 0, 0);
+            view.PickCentre = view.Root.position + Vector3.up * 4f;
+            view.CrashSite.position = GroundPoint(ship.Pos);
+            ParticleSystem.EmissionModule emission = view.Particles.emission;
             emission.rateOverTime = thrust * 160f;
-            _engineLight.intensity = thrust * 3f;
+            view.EngineLight.intensity = thrust * 3f;
         }
 
-        private bool TravellingWithShip(Vec2 pos) =>
-            _sim.Phase != Phase.Playing && Vec2.Distance(pos, _sim.Ship.Pos) <= Balance.RoverClampDistance;
+        private bool AboardShip(Unit u)
+        {
+            Ship ship = _sim.FindPlayer(u.OwnerId).Ship;
+            return ship.Phase != Phase.Playing && (u is Astronaut || ship.RoverAboard);
+        }
 
         private void RefreshAstronaut(Astronaut a)
         {
             View view = Ensure(a);
-            bool visible = !a.InRover && !TravellingWithShip(a.Pos);
+            bool visible = !a.InRover && !AboardShip(a) && Seen(a, a.Pos);
             SetVisible(view, visible, visible);
             Vector3 ground = GroundPoint(SmoothPosition(a));
             bool walking = Vec2.Distance(a.Pos, a.PrevPos) > 0.01f;
@@ -371,14 +393,14 @@ namespace PlanetX.Game
         private void RefreshRover(Rover r)
         {
             View view = Ensure(r);
-            SetVisible(view, !TravellingWithShip(r.Pos), true);
+            SetVisible(view, !AboardShip(r) && Seen(r, r.Pos), true);
             Vec2 pos = SmoothPosition(r);
             float heading = Mathf.LerpAngle(r.PrevHeading, r.Heading, _session.Interpolation);
             Quaternion facing;
             Vector3 root = GroundPoint(pos);
             if (r.Falling)
             {
-                float t = Mathf.Clamp01(r.FallTime / Balance.FallSeconds);
+                float t = Mathf.Clamp01(Smooth(r.FallTime) / Balance.FallSeconds);
                 float y = Mathf.Lerp(_sim.Map.HeightAt(r.FallFrom), _sim.Map.HeightAt(r.FallTo), t * t);
                 root.y = Mathf.Max(root.y, y);
                 facing = Quaternion.Euler(0, heading, 0) * Quaternion.Euler(Mathf.Sin(t * Mathf.PI) * 70f, 0, Mathf.Sin(t * Mathf.PI * 2f) * 35f);
@@ -403,7 +425,8 @@ namespace PlanetX.Game
         private void RefreshVent(Vent v)
         {
             View view = Ensure(v);
-            SetVisible(view, v.Discovered, v.Discovered);
+            bool known = Me.Explored.Knows(v.Pos);
+            SetVisible(view, known, known);
             view.Root.position = GroundPoint(v.Pos);
             view.PickCentre = view.Root.position + Vector3.up * 0.4f;
             ParticleSystem.EmissionModule emission = view.Particles.emission;
@@ -415,7 +438,7 @@ namespace PlanetX.Game
         private void RefreshDeposit(Deposit d)
         {
             View view = Ensure(d);
-            bool visible = d.Discovered && d.Amount > 0;
+            bool visible = Me.Explored.Knows(d.Pos) && d.Amount > 0;
             SetVisible(view, visible, visible);
             view.Root.position = GroundPoint(d.Pos);
             view.Root.localScale = Vector3.one * (0.7f + 0.6f * d.Amount / Mathf.Max(1, d.InitialAmount));
@@ -426,7 +449,7 @@ namespace PlanetX.Game
         {
             View view = Ensure(g);
             bool standing = g.Holder == HolderKind.Ground || g.Holder == HolderKind.Vent;
-            SetVisible(view, standing || HolderVisible(g), standing);
+            SetVisible(view, standing ? Seen(g, g.Pos) : HolderVisible(g), standing);
             if (standing)
             {
                 view.Root.position = GroundPoint(g.Pos);
@@ -451,7 +474,7 @@ namespace PlanetX.Game
             View view = Ensure(b);
             bool plugged = b.Holder == HolderKind.Generator;
             bool standing = plugged || b.Holder == HolderKind.Ground;
-            SetVisible(view, standing || HolderVisible(b), standing);
+            SetVisible(view, standing ? Seen(b, b.Pos) : HolderVisible(b), standing);
             if (!view.Root.gameObject.activeSelf) return;
 
             if (plugged)

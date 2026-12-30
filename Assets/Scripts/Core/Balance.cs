@@ -60,6 +60,11 @@ namespace PlanetX.Core
         /// <summary>A rover parked this close to the ship is clamped on and travels with it.</summary>
         public const float RoverClampDistance = 14f;
 
+        // Players. Everyone who joins lands in a ship of their own.
+        public const int MaxPlayers = 4;
+        /// <summary>A joining player comes down at least this far from every other ship.</summary>
+        public const float JoinMinDistance = 70f;
+
         // Exploration (metres)
         public const float FootSight = 24f;
         public const float RoverSight = 30f;
