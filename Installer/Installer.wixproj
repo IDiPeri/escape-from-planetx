@@ -1,0 +1,53 @@
+<Project Sdk="WixToolset.Sdk/5.0.2">
+
+  <PropertyGroup>
+    <OutputName>EscapeFromPlanetX-Setup</OutputName>
+    <OutputType>Package</OutputType>
+    <Platforms>x64</Platforms>
+    <InstallerPlatform>x64</InstallerPlatform>
+    <DefaultCompressionLevel>high</DefaultCompressionLevel>
+    <!-- ICE61 warns that the same version can replace itself. That is on purpose. -->
+    <SuppressIces>ICE61</SuppressIces>
+
+    <!-- What Unity made with "Planet X > Build Windows Game". The stamp is written only after a successful build. -->
+    <GameRoot Condition="'$(GameRoot)' == ''">$([System.IO.Path]::GetFullPath('$(MSBuildProjectDirectory)\..'))</GameRoot>
+    <GameFiles>$(GameRoot)\Builds\Windows</GameFiles>
+    <GameStamp>$(GameRoot)\Builds\last-build.txt</GameStamp>
+    <!-- Visual Studio cannot see changes to the Unity build, so always let MSBuild decide what is up to date. -->
+    <DisableFastUpToDateCheck>true</DisableFastUpToDateCheck>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="WixToolset.UI.wixext" Version="5.0.2" />
+    <PackageReference Include="WixToolset.Firewall.wixext" Version="5.0.2" />
+    <BindPath Include="$(GameFiles)" BindName="Game" />
+    <!-- A new Unity build makes a new installer. -->
+    <Content Include="$(GameStamp)" Condition="Exists('$(GameStamp)')" Visible="false" />
+    <!-- Everything that ends up in the game. -->
+    <GameSource Include="$(GameRoot)\Assets\**\*" Exclude="$(GameRoot)\Assets\**\*.meta;$(GameRoot)\Assets\Editor\**;$(GameRoot)\Assets\Tests\**" Visible="false" />
+  </ItemGroup>
+
+  <Target Name="CheckGameIsBuilt" BeforeTargets="CheckGameIsCurrent">
+    <Error Condition="!Exists('$(GameStamp)') Or !Exists('$(GameFiles)\EscapeFromPlanetX.exe')"
+           Text="There is no finished Unity build to package. In Unity, choose Planet X &gt; Build Windows Game, then build this project again." />
+  </Target>
+
+  <!-- MSBuild runs this only if a source file is newer than the last Unity build. -->
+  <Target Name="CheckGameIsCurrent" BeforeTargets="ReadGameVersion" Inputs="@(GameSource)" Outputs="$(GameStamp)">
+    <Error Text="The game has changed since the last Unity build. In Unity, choose Planet X &gt; Build Windows Game, then build this project again." />
+  </Target>
+
+  <Target Name="ReadGameVersion" BeforeTargets="BeforeBuild;CoreCompile">
+    <PropertyGroup>
+      <GameVersion>$([System.IO.File]::ReadAllText('$(GameStamp)').Trim())</GameVersion>
+      <UnitySettings>$([System.IO.File]::ReadAllText('$(GameRoot)\ProjectSettings\ProjectSettings.asset'))</UnitySettings>
+      <WantedVersion>$([System.Text.RegularExpressions.Regex]::Match($(UnitySettings), 'bundleVersion: (\S+)').Groups[1].Value)</WantedVersion>
+      <UnitySettings />
+      <DefineConstants>$(DefineConstants);GameVersion=$(GameVersion)</DefineConstants>
+    </PropertyGroup>
+    <Error Condition="'$(GameVersion)' != '$(WantedVersion)'"
+           Text="The Unity build is version $(GameVersion), but the project is now version $(WantedVersion). In Unity, choose Planet X &gt; Build Windows Game, then build this project again." />
+    <Message Importance="high" Text="Packaging version $(GameVersion) from $(GameFiles)" />
+  </Target>
+
+</Project>

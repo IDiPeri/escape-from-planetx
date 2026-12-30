@@ -1,3 +1,4 @@
+using System.IO;
 using UnityEditor;
 using UnityEditor.Build.Reporting;
 using UnityEngine;
@@ -8,6 +9,8 @@ namespace PlanetX.Editor
     public static class BuildGame
     {
         private const string Output = "Builds/Windows/EscapeFromPlanetX.exe";
+        /// <summary>Holds the version of the last good build. The installer project uses it to refuse missing or old builds.</summary>
+        private const string Stamp = "Builds/last-build.txt";
 
         [MenuItem("Planet X/Build Windows Game")]
         public static void Windows()
@@ -25,6 +28,7 @@ namespace PlanetX.Editor
         private static BuildSummary Build()
         {
             ProjectSetup.Ensure();
+            if (File.Exists(Stamp)) File.Delete(Stamp);
             BuildReport report = BuildPipeline.BuildPlayer(new BuildPlayerOptions
             {
                 scenes = new[] { ProjectSetup.ScenePath },
@@ -32,7 +36,11 @@ namespace PlanetX.Editor
                 target = BuildTarget.StandaloneWindows64,
                 options = BuildOptions.None
             });
-            if (report.summary.result == BuildResult.Succeeded) Debug.Log("Built " + Output);
+            if (report.summary.result == BuildResult.Succeeded)
+            {
+                File.WriteAllText(Stamp, PlayerSettings.bundleVersion);
+                Debug.Log("Built " + Output);
+            }
             else Debug.LogError($"Build failed with {report.summary.totalErrors} error(s). See the messages above.");
             return report.summary;
         }

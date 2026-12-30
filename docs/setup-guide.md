@@ -208,6 +208,32 @@ To try it on one PC, start `EscapeFromPlanetX.exe` twice.
   **Private**. It uses UDP port 47810 to find games and TCP port 47811 to play.
 - Try the address: the host presses Esc to see it, and you type it under **LAN games**.
 
+## 10. Make an installer
+
+You need the **HeatWave for VS2022** extension in Visual Studio. The first build downloads WiX 5 from NuGet.
+
+1. For a new release, raise the version in Unity: **Edit > Project Settings > Player > Version**. Use three numbers, for
+   example `0.2.0`, and save with **File > Save Project**.
+2. In Unity, choose **Planet X > Build Windows Game**.
+3. In Visual Studio, open `Installer\Installer.sln` and choose **Build > Build Solution**. It takes about a minute.
+
+The result is one file you can give to others:
+
+```text
+Installer\bin\x64\Release\EscapeFromPlanetX-Setup.msi
+```
+
+It installs the game for all users, adds shortcuts and allows LAN games through Windows Firewall on private networks. A
+newer version replaces the old one. Uninstalling keeps settings and action logs.
+
+Keep the installer in its own solution. Unity overwrites `escape-from-planetx.sln`.
+
+**The build stops with a message about the Unity build**
+The game was never built, or the scripts or the version changed after the last build. Do step 2 again.
+
+**Windows warns about an unknown publisher**
+The installer is not signed. Click **More info > Run anyway**. Only a paid code-signing certificate removes the warning.
+
 ---
 
 ## Troubleshooting

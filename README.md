@@ -48,6 +48,7 @@ it ends for everybody when the host leaves. Nobody listed? See
 | `Assets/Scripts/Game` | Graphics, camera, input and interface. It reads the state and sends commands. |
 | `Assets/Editor` | Project setup and the **Planet X** menu |
 | `Assets/Tests` | Tests for the rules and for LAN games |
+| `Installer` | WiX project that turns the Unity build into an `.msi` |
 
 There are no imported models. All shapes are built in `Models.cs`.
 
