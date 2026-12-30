@@ -100,7 +100,7 @@ StyleCopReport.xml
 *_h.h
 *_i.h
 *.ilk
-*.meta
+# *.meta  (not ignored here: Unity needs its .meta files in version control)
 *.obj
 *.idb
 *.iobj
@@ -424,3 +424,25 @@ FodyWeavers.xsd
 
 # Official VS Code C# Dev Kit Extension exclusion
 #*.lscache
+
+## Unity
+/[Ll]ibrary/
+/[Tt]emp/
+/[Oo]bj/
+/[Bb]uild/
+/[Bb]uilds/
+/[Ll]ogs/
+/[Uu]ser[Ss]ettings/
+/[Mm]emoryCaptures/
+/[Rr]ecordings/
+# Unity regenerates its Visual Studio files, so they do not belong in the repository
+/*.csproj
+/*.sln
+/*.slnx
+/.vsconfig
+sysinfo.txt
+crashlytics-build.properties
+# Keep Unity's package list (the Visual Studio rules above would hide it)
+!/[Pp]ackages/
+!/[Pp]ackages/manifest.json
+!/[Pp]ackages/packages-lock.json

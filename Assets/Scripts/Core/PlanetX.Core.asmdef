@@ -1,0 +1,10 @@
+{
+    "name": "PlanetX.Core",
+    "rootNamespace": "PlanetX.Core",
+    "references": [],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "autoReferenced": true,
+    "noEngineReferences": true
+}

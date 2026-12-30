@@ -1,0 +1,666 @@
+using System.Collections.Generic;
+using PlanetX.Core;
+using UnityEngine;
+
+namespace PlanetX.Game
+{
+    /// <summary>Draws one simulation. It reads state and never changes it.</summary>
+    public sealed class WorldView : MonoBehaviour
+    {
+        /// <summary>One visible object and what is needed to click it.</summary>
+        public sealed class View
+        {
+            public Entity Entity;
+            public Transform Root;
+            public Vector3 PickCentre;
+            public float PickRadius;
+            public bool Pickable;
+            public Renderer[] Bars;
+            public Transform Extra;
+            public ParticleSystem Particles;
+        }
+
+        private static readonly int ColorId = Shader.PropertyToID("_Color");
+        private static readonly int GlowId = Shader.PropertyToID("_Glow");
+        private static readonly int FogId = Shader.PropertyToID("_PXFog");
+        private static readonly int ExtentId = Shader.PropertyToID("_PXExtent");
+
+        private readonly Dictionary<int, View> _views = new Dictionary<int, View>();
+        private readonly List<Object> _owned = new List<Object>(); // meshes, materials and textures to free
+        private readonly List<int> _gone = new List<int>();
+        private MaterialPropertyBlock _block;
+
+        private IGameSession _session;
+        private Simulation _sim;
+        private Transform _camera;
+        private Material _solid, _steam, _glow, _ring;
+        private Mesh _astronautMesh, _roverMesh, _generatorMesh, _turbineMesh, _batteryMesh, _ventMesh, _ironMesh, _copperMesh, _rockMesh, _quadMesh;
+        private readonly Mesh[] _barMeshes = new Mesh[5];
+        private Texture2D _fog;
+        private Color32[] _fogPixels;
+        private int _fogVersion = -1;
+        private View _ship;
+        private Transform _crashSite;
+        private Light _engineLight;
+        private GroundRing _selection, _orderMark;
+        private float _orderMarkTime = -10f;
+        private Vec2 _orderMarkPos;
+        private Color _orderMarkColor;
+
+        public IEnumerable<View> Views => _views.Values;
+        /// <summary>Entity id to outline, or 0.</summary>
+        public int SelectedId { get; set; }
+
+        public static WorldView Create(IGameSession session, Transform cameraTransform)
+        {
+            var view = new GameObject("World").AddComponent<WorldView>();
+            view.Build(session, cameraTransform);
+            return view;
+        }
+
+        private T Own<T>(T asset) where T : Object
+        {
+            _owned.Add(asset);
+            return asset;
+        }
+
+        private void Build(IGameSession session, Transform cameraTransform)
+        {
+            _session = session;
+            _sim = session.Sim;
+            _camera = cameraTransform;
+            _block = new MaterialPropertyBlock();
+
+            var solidShader = Resources.Load<Shader>("Shaders/PlanetXSolid");
+            var fxShader = Resources.Load<Shader>("Shaders/PlanetXFx");
+            _solid = Own(new Material(solidShader) { name = "Solid" });
+            _glow = Own(new Material(fxShader) { name = "Glow" });
+            _steam = Own(new Material(fxShader) { name = "Steam" });
+            _steam.SetFloat("_Dst", 10f);
+            _ring = Own(new Material(fxShader) { name = "Ring" });
+            _ring.SetFloat("_Soft", 0f);
+            _ring.SetFloat("_Dst", 10f);
+
+            _astronautMesh = Own(Models.Astronaut());
+            _roverMesh = Own(Models.Rover());
+            _generatorMesh = Own(Models.Generator());
+            _turbineMesh = Own(Models.Turbine());
+            _batteryMesh = Own(Models.Battery());
+            for (int i = 0; i < 5; i++) _barMeshes[i] = Own(Models.BatteryBar(i));
+            _ventMesh = Own(Models.Vent());
+            _ironMesh = Own(Models.Deposit(Ore.Iron));
+            _copperMesh = Own(Models.Deposit(Ore.Copper));
+            _rockMesh = Own(Models.Rock());
+            _quadMesh = Own(Models.Quad());
+
+            BuildFog();
+            for (int z = 0; z < TerrainBuilder.ChunksPerSide; z++)
+                for (int x = 0; x < TerrainBuilder.ChunksPerSide; x++)
+                {
+                    Part("Ground", Own(TerrainBuilder.Ground(_sim.Map, x, z)), _solid, transform);
+                    Part("Scenery", Own(TerrainBuilder.Scenery(_sim.Map, x, z)), _solid, transform);
+                }
+
+            BuildShip();
+            _selection = new GroundRing(Part("Selection", null, _ring, transform), Own(new Mesh { name = "Selection" }));
+            _orderMark = new GroundRing(Part("Order", null, _ring, transform), Own(new Mesh { name = "Order" }));
+            Refresh();
+        }
+
+        private void OnDestroy()
+        {
+            foreach (Object o in _owned) Destroy(o);
+        }
+
+        private Renderer Part(string partName, Mesh mesh, Material material, Transform parent)
+        {
+            var go = new GameObject(partName);
+            go.transform.SetParent(parent, false);
+            go.AddComponent<MeshFilter>().sharedMesh = mesh;
+            var r = go.AddComponent<MeshRenderer>();
+            r.sharedMaterial = material;
+            if (material != _solid)
+            {
+                r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                r.receiveShadows = false;
+            }
+            return r;
+        }
+
+        // ---- Fog of the unknown --------------------------------------------------------------------------
+
+        private void BuildFog()
+        {
+            _fog = Own(new Texture2D(WorldMap.Size, WorldMap.Size, TextureFormat.RGBA32, false) { name = "Explored", wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear });
+            _fogPixels = new Color32[WorldMap.Size * WorldMap.Size];
+            Shader.SetGlobalTexture(FogId, _fog);
+            Shader.SetGlobalFloat(ExtentId, WorldMap.Extent);
+        }
+
+        private void RefreshFog()
+        {
+            if (_fogVersion == _sim.Map.ExploredVersion) return;
+            _fogVersion = _sim.Map.ExploredVersion;
+            for (int i = 0; i < _fogPixels.Length; i++)
+                _fogPixels[i] = _sim.Map.Explored[i] ? new Color32(255, 255, 255, 255) : new Color32(0, 0, 0, 255);
+            _fog.SetPixels32(_fogPixels);
+            _fog.Apply(false);
+        }
+
+        // ---- Building views ------------------------------------------------------------------------------
+
+        private void BuildShip()
+        {
+            _ship = Add(_sim.Ship, "Ship", Own(Models.Ship()), 4.2f);
+            _crashSite = Part("Crash site", Own(Models.CrashSite()), _solid, transform).transform;
+            var flame = new GameObject("Engine");
+            flame.transform.SetParent(_ship.Root, false);
+            flame.transform.localPosition = new Vector3(0, 0.3f, 0);
+            flame.transform.localRotation = Quaternion.Euler(90, 0, 0);
+            _ship.Particles = MakeParticles(flame, _glow, new Color(1f, 0.62f, 0.25f, 0.5f), 0.9f, 14f, 2.4f, 0.9f, 10f);
+            _engineLight = new GameObject("Engine light").AddComponent<Light>();
+            _engineLight.transform.SetParent(_ship.Root, false);
+            _engineLight.transform.localPosition = new Vector3(0, -1f, 0);
+            _engineLight.type = LightType.Point;
+            _engineLight.color = new Color(1f, 0.6f, 0.3f);
+            _engineLight.range = 30f;
+            _engineLight.intensity = 0f;
+        }
+
+        private View Add(Entity entity, string viewName, Mesh mesh, float pickRadius)
+        {
+            Renderer r = Part(viewName, mesh, _solid, transform);
+            var view = new View { Entity = entity, Root = r.transform, PickRadius = pickRadius };
+            _views[entity.Id] = view;
+            return view;
+        }
+
+        private View Ensure(Entity e)
+        {
+            if (_views.TryGetValue(e.Id, out View view)) return view;
+            switch (e)
+            {
+                case Astronaut _:
+                    return Add(e, "Astronaut", _astronautMesh, 1.3f);
+                case Rover _:
+                    view = Add(e, "Rover", _roverMesh, 2.2f);
+                    var lamp = new GameObject("Headlight").AddComponent<Light>();
+                    lamp.transform.SetParent(view.Root, false);
+                    lamp.transform.localPosition = new Vector3(0, 1.3f, 2.2f);
+                    lamp.transform.localRotation = Quaternion.Euler(14, 0, 0);
+                    lamp.type = LightType.Spot;
+                    lamp.spotAngle = 75f;
+                    lamp.range = 26f;
+                    lamp.intensity = 2.2f;
+                    lamp.color = Palette.Lamp;
+                    view.Extra = lamp.transform;
+                    return view;
+                case Generator _:
+                    view = Add(e, "Generator", _generatorMesh, 1.5f);
+                    view.Extra = Part("Turbine", _turbineMesh, _solid, view.Root).transform;
+                    return view;
+                case Battery _:
+                    view = Add(e, "Battery", _batteryMesh, 0.75f);
+                    view.Bars = new Renderer[5];
+                    for (int i = 0; i < 5; i++) view.Bars[i] = Part("Bar", _barMeshes[i], _solid, view.Root);
+                    Renderer halo = Part("Halo", _quadMesh, _glow, view.Root);
+                    halo.transform.localPosition = new Vector3(0, 0.55f, 0);
+                    halo.transform.localScale = Vector3.one * 3.4f;
+                    view.Extra = halo.transform;
+                    return view;
+                case Vent v:
+                    view = Add(e, "Vent", _ventMesh, 1.5f);
+                    float size = 0.75f + 0.25f * v.Capacity;
+                    view.Root.localScale = Vector3.one * size;
+                    var steam = new GameObject("Steam");
+                    steam.transform.SetParent(view.Root, false);
+                    steam.transform.localRotation = Quaternion.Euler(-90, 0, 0);
+                    view.Particles = MakeParticles(steam, _steam, Palette.Steam, 3.2f, 2.6f, 2.0f * size, 0.35f, 8f);
+                    return view;
+                case Deposit d:
+                    return Add(e, "Deposit", d.Ore == Ore.Iron ? _ironMesh : _copperMesh, 1.4f);
+                default:
+                    view = Add(e, "Rock", _rockMesh, 0.6f);
+                    view.Root.localScale = Vector3.one * ((Rock)e).Scale;
+                    view.Root.localRotation = Quaternion.Euler(0, e.Id * 67f, 0);
+                    return view;
+            }
+        }
+
+        private static ParticleSystem MakeParticles(GameObject go, Material material, Color color, float lifetime, float speed, float size, float radius, float angle)
+        {
+            var ps = go.AddComponent<ParticleSystem>();
+            ParticleSystem.MainModule main = ps.main;
+            main.startLifetime = new ParticleSystem.MinMaxCurve(lifetime * 0.7f, lifetime);
+            main.startSpeed = new ParticleSystem.MinMaxCurve(speed * 0.7f, speed);
+            main.startSize = new ParticleSystem.MinMaxCurve(size * 0.6f, size);
+            main.startColor = color;
+            main.simulationSpace = ParticleSystemSimulationSpace.World;
+            main.maxParticles = 400;
+            ParticleSystem.EmissionModule emission = ps.emission;
+            emission.rateOverTime = 0f;
+            ParticleSystem.ShapeModule shape = ps.shape;
+            shape.shapeType = ParticleSystemShapeType.Cone;
+            shape.angle = angle;
+            shape.radius = radius;
+            ParticleSystem.SizeOverLifetimeModule grow = ps.sizeOverLifetime;
+            grow.enabled = true;
+            grow.size = new ParticleSystem.MinMaxCurve(1f, AnimationCurve.Linear(0f, 0.35f, 1f, 1.5f));
+            ParticleSystem.ColorOverLifetimeModule fade = ps.colorOverLifetime;
+            fade.enabled = true;
+            var gradient = new Gradient();
+            gradient.SetKeys(
+                new[] { new GradientColorKey(Color.white, 0f), new GradientColorKey(Color.white, 1f) },
+                new[] { new GradientAlphaKey(0f, 0f), new GradientAlphaKey(1f, 0.15f), new GradientAlphaKey(0f, 1f) });
+            fade.color = gradient;
+            var renderer = go.GetComponent<ParticleSystemRenderer>();
+            renderer.sharedMaterial = material;
+            renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            return ps;
+        }
+
+        // ---- Every frame ---------------------------------------------------------------------------------
+
+        /// <summary>Marks the spot an order was given for.</summary>
+        public void ShowOrder(Vec2 pos, bool dangerous)
+        {
+            _orderMarkPos = pos;
+            _orderMarkTime = Time.time;
+            _orderMarkColor = dangerous ? Palette.DangerMark : Palette.OrderMark;
+        }
+
+        public Vector3 GroundPoint(Vec2 p) => new Vector3(p.X, _sim.Map.HeightAt(p), p.Z);
+
+        /// <summary>Where a unit is being drawn right now, between two ticks.</summary>
+        public Vec2 SmoothPosition(Unit u) => Vec2.Lerp(u.PrevPos, u.Pos, _session.Interpolation);
+
+        public void Refresh()
+        {
+            RefreshFog();
+            RemoveMissing();
+            RefreshShip();
+            foreach (Rover r in _sim.Rovers) RefreshRover(r);
+            foreach (Astronaut a in _sim.Astronauts) RefreshAstronaut(a);
+            foreach (Vent v in _sim.Vents) RefreshVent(v);
+            foreach (Deposit d in _sim.Deposits) RefreshDeposit(d);
+            foreach (Rock r in _sim.Rocks)
+            {
+                View view = Ensure(r);
+                SetVisible(view, _sim.Map.IsExplored(r.Pos), false);
+                view.Root.position = GroundPoint(r.Pos);
+            }
+            foreach (Generator g in _sim.Generators) RefreshGenerator(g);
+            foreach (Battery b in _sim.Batteries) RefreshBattery(b);
+            RefreshRings();
+        }
+
+        private void RemoveMissing()
+        {
+            _gone.Clear();
+            foreach (KeyValuePair<int, View> pair in _views)
+                if (_sim.Find(pair.Key) == null) _gone.Add(pair.Key);
+            foreach (int id in _gone)
+            {
+                Destroy(_views[id].Root.gameObject);
+                _views.Remove(id);
+            }
+        }
+
+        private static void SetVisible(View view, bool visible, bool pickable)
+        {
+            if (view.Root.gameObject.activeSelf != visible) view.Root.gameObject.SetActive(visible);
+            view.Pickable = visible && pickable;
+        }
+
+        private void RefreshShip()
+        {
+            Ship ship = _sim.Ship;
+            float t = _sim.PhaseTime;
+            Vec2 pos = ship.Pos;
+            float altitude = 0, thrust = 0;
+            // The worse the hull, the more the ship leans.
+            float lean = Mathf.Lerp(0f, 22f, 1f - ship.Hull / 100f);
+            switch (_sim.Phase)
+            {
+                case Phase.Launching:
+                    altitude = 1.6f * Mathf.Pow(Mathf.Max(0, t - 1.5f), 2.4f);
+                    thrust = 1;
+                    break;
+                case Phase.Won:
+                    altitude = 1000;
+                    break;
+                case Phase.Hopping:
+                    float f = Mathf.Clamp01(t / Balance.HopSeconds);
+                    float across = Mathf.SmoothStep(0, 1, Mathf.InverseLerp(0.2f, 0.85f, f));
+                    pos = Vec2.Lerp(_sim.HopFrom, _sim.HopTo, across);
+                    altitude = 38f * Mathf.Sin(Mathf.PI * f);
+                    lean = Mathf.Lerp(lean, 0, f * 4f) + 14f * Mathf.Sin(f * 23f) * Mathf.Sin(Mathf.PI * f); // sputtering
+                    thrust = f < 0.55f ? 1f : 0.35f;
+                    break;
+            }
+
+            _ship.Root.gameObject.SetActive(_sim.Phase != Phase.Won);
+            _ship.Pickable = _sim.Phase == Phase.Playing;
+            _ship.Root.position = GroundPoint(pos) + new Vector3(0, altitude - lean * 0.02f, 0);
+            _ship.Root.rotation = Quaternion.Euler(0, ship.Heading, 0) * Quaternion.Euler(lean, 0, 0);
+            _ship.PickCentre = _ship.Root.position + Vector3.up * 4f;
+            _crashSite.position = GroundPoint(ship.Pos);
+            ParticleSystem.EmissionModule emission = _ship.Particles.emission;
+            emission.rateOverTime = thrust * 160f;
+            _engineLight.intensity = thrust * 3f;
+        }
+
+        private bool TravellingWithShip(Vec2 pos) =>
+            _sim.Phase != Phase.Playing && Vec2.Distance(pos, _sim.Ship.Pos) <= Balance.RoverClampDistance;
+
+        private void RefreshAstronaut(Astronaut a)
+        {
+            View view = Ensure(a);
+            bool visible = !a.InRover && !TravellingWithShip(a.Pos);
+            SetVisible(view, visible, visible);
+            Vector3 ground = GroundPoint(SmoothPosition(a));
+            bool walking = Vec2.Distance(a.Pos, a.PrevPos) > 0.01f;
+            bool working = !walking && a.Current != null && a.Current.Work > 0;
+            float bob = walking ? Mathf.Abs(Mathf.Sin(Time.time * 9f)) * 0.12f : 0f;
+            float swing = working ? Mathf.Sin(Time.time * 11f) * 14f + 10f : walking ? 5f : 0f;
+            view.Root.position = ground + Vector3.up * bob;
+            view.Root.rotation = Quaternion.Euler(0, Mathf.LerpAngle(a.PrevHeading, a.Heading, _session.Interpolation), 0) * Quaternion.Euler(swing, 0, 0);
+            view.PickCentre = ground + Vector3.up;
+        }
+
+        private void RefreshRover(Rover r)
+        {
+            View view = Ensure(r);
+            SetVisible(view, !TravellingWithShip(r.Pos), true);
+            Vec2 pos = SmoothPosition(r);
+            float heading = Mathf.LerpAngle(r.PrevHeading, r.Heading, _session.Interpolation);
+            Quaternion facing;
+            Vector3 root = GroundPoint(pos);
+            if (r.Falling)
+            {
+                float t = Mathf.Clamp01(r.FallTime / Balance.FallSeconds);
+                float y = Mathf.Lerp(_sim.Map.HeightAt(r.FallFrom), _sim.Map.HeightAt(r.FallTo), t * t);
+                root.y = Mathf.Max(root.y, y);
+                facing = Quaternion.Euler(0, heading, 0) * Quaternion.Euler(Mathf.Sin(t * Mathf.PI) * 70f, 0, Mathf.Sin(t * Mathf.PI * 2f) * 35f);
+            }
+            else
+            {
+                // Lean with the ground, measured under the four corners.
+                Vec2 forward = Vec2.FromHeading(heading), right = Vec2.FromHeading(heading + 90f);
+                Vector3 front = GroundPoint(pos + forward * 1.6f), back = GroundPoint(pos - forward * 1.6f);
+                Vector3 rightSide = GroundPoint(pos + right * 1.2f), leftSide = GroundPoint(pos - right * 1.2f);
+                Vector3 up = Vector3.Cross(front - back, rightSide - leftSide);
+                facing = Quaternion.LookRotation(front - back, up);
+                root.y = Mathf.Max(root.y, (front.y + back.y) / 2f);
+            }
+            view.Root.position = root;
+            view.Root.rotation = facing;
+            view.PickCentre = root + Vector3.up;
+            bool lit = r.DriverId != 0 && !r.Wrecked;
+            if (view.Extra.gameObject.activeSelf != lit) view.Extra.gameObject.SetActive(lit);
+        }
+
+        private void RefreshVent(Vent v)
+        {
+            View view = Ensure(v);
+            SetVisible(view, v.Discovered, v.Discovered);
+            view.Root.position = GroundPoint(v.Pos);
+            view.PickCentre = view.Root.position + Vector3.up * 0.4f;
+            ParticleSystem.EmissionModule emission = view.Particles.emission;
+            // Steam thins out as the vent empties, and a generator catches nearly all of it.
+            float strength = v.Active ? 0.35f + 0.65f * v.Steam / v.Capacity : 0f;
+            emission.rateOverTime = strength * (_sim.GeneratorOn(v) != null ? 2.5f : 12f + 5f * v.Capacity);
+        }
+
+        private void RefreshDeposit(Deposit d)
+        {
+            View view = Ensure(d);
+            bool visible = d.Discovered && d.Amount > 0;
+            SetVisible(view, visible, visible);
+            view.Root.position = GroundPoint(d.Pos);
+            view.Root.localScale = Vector3.one * (0.7f + 0.6f * d.Amount / Mathf.Max(1, d.InitialAmount));
+            view.PickCentre = view.Root.position + Vector3.up * 0.4f;
+        }
+
+        private void RefreshGenerator(Generator g)
+        {
+            View view = Ensure(g);
+            bool standing = g.Holder == HolderKind.Ground || g.Holder == HolderKind.Vent;
+            SetVisible(view, standing || HolderVisible(g), standing);
+            if (standing)
+            {
+                view.Root.position = GroundPoint(g.Pos);
+                view.Root.rotation = Quaternion.identity;
+                view.Root.localScale = Vector3.one;
+            }
+            else
+            {
+                Carry(view, g, SlotOf(g), Models.RoverGeneratorSlots, 0.28f);
+            }
+            view.PickCentre = view.Root.position + Vector3.up * 0.8f;
+
+            Vent vent = g.Deployed ? _sim.Find<Vent>(g.VentId) : null;
+            bool working = false;
+            foreach (Battery b in _sim.BatteriesIn(HolderKind.Generator, g.Id)) working |= b.Charging;
+            float speed = vent == null || !vent.Active ? 0f : working ? 420f : 50f;
+            view.Extra.Rotate(0, speed * Time.deltaTime, 0, Space.Self);
+        }
+
+        private void RefreshBattery(Battery b)
+        {
+            View view = Ensure(b);
+            bool plugged = b.Holder == HolderKind.Generator;
+            bool standing = plugged || b.Holder == HolderKind.Ground;
+            SetVisible(view, standing || HolderVisible(b), standing);
+            if (!view.Root.gameObject.activeSelf) return;
+
+            if (plugged)
+            {
+                Generator g = _sim.Find<Generator>(b.HolderId);
+                Vector3 offset = Models.GeneratorSlot(SlotOf(b));
+                Vector3 p = GroundPoint(g.Pos) + offset;
+                p.y = Mathf.Max(p.y, _sim.Map.HeightAt(new Vec2(p.x, p.z)) + 0.05f);
+                view.Root.position = p;
+                view.Root.rotation = Quaternion.LookRotation(new Vector3(offset.x, 0, offset.z));
+                view.Root.localScale = Vector3.one * 1.25f;
+            }
+            else if (standing)
+            {
+                view.Root.position = GroundPoint(b.Pos);
+                view.Root.rotation = Quaternion.identity;
+                view.Root.localScale = Vector3.one * 1.25f;
+            }
+            else
+            {
+                Carry(view, b, SlotOf(b), Models.RoverBatterySlots, 0.85f);
+            }
+            view.PickCentre = view.Root.position + Vector3.up * 0.5f;
+
+            for (int i = 0; i < 5; i++)
+            {
+                bool lit = i < b.Bars;
+                bool filling = b.Charging && i == b.Bars && Mathf.Repeat(Time.time, 1f) < 0.5f; // the next bar blinks
+                Color c = lit || filling ? (b.Bars <= 1 ? Palette.EnergyLow : Palette.Energy) : Palette.BarOff;
+                SetTint(view.Bars[i], c, 1.2f);
+            }
+
+            // Fully charged and still plugged in: a slow, faint throb.
+            bool glowing = plugged && b.Full;
+            if (view.Extra.gameObject.activeSelf != glowing) view.Extra.gameObject.SetActive(glowing);
+            if (glowing)
+            {
+                float pulse = 0.5f + 0.5f * Mathf.Sin(Time.time * Mathf.PI * 2f / 3.2f);
+                Color c = Palette.Energy;
+                c.a = Mathf.Lerp(0.08f, 0.42f, pulse);
+                view.Extra.rotation = _camera.rotation;
+                SetTint(view.Extra.GetComponent<Renderer>(), c, 1f);
+            }
+        }
+
+        private void SetTint(Renderer r, Color c, float glow)
+        {
+            _block.Clear();
+            _block.SetColor(ColorId, c);
+            _block.SetFloat(GlowId, glow);
+            r.SetPropertyBlock(_block);
+        }
+
+        private bool HolderVisible(Item item) =>
+            (item.Holder == HolderKind.Rover || item.Holder == HolderKind.Astronaut)
+            && _views.TryGetValue(item.HolderId, out View holder) && holder.Root.gameObject.activeSelf;
+
+        private void Carry(View view, Item item, int slot, Vector3[] roverSlots, float scale)
+        {
+            if (!_views.TryGetValue(item.HolderId, out View holder)) return;
+            Vector3 local = item.Holder == HolderKind.Rover
+                ? roverSlots[Mathf.Min(slot, roverSlots.Length - 1)]
+                : new Vector3(item is Battery ? 0.35f : -0.35f, 0.75f, 0.65f);
+            view.Root.position = holder.Root.TransformPoint(local);
+            view.Root.rotation = holder.Root.rotation;
+            view.Root.localScale = Vector3.one * scale;
+        }
+
+        /// <summary>Position among the items of the same type in the same place.</summary>
+        private int SlotOf(Item item)
+        {
+            int slot = 0;
+            if (item is Battery)
+            {
+                foreach (Battery b in _sim.Batteries)
+                {
+                    if (b == item) return slot;
+                    if (b.HeldBy(item.Holder, item.HolderId)) slot++;
+                }
+            }
+            else
+            {
+                foreach (Generator g in _sim.Generators)
+                {
+                    if (g == item) return slot;
+                    if (g.HeldBy(item.Holder, item.HolderId)) slot++;
+                }
+            }
+            return slot;
+        }
+
+        private void RefreshRings()
+        {
+            if (SelectedId != 0 && _views.TryGetValue(SelectedId, out View view) && view.Root.gameObject.activeInHierarchy)
+            {
+                float radius = view.Entity is Ship ? 5.4f : view.Entity is Rover ? 2.9f : view.PickRadius + 0.5f;
+                _selection.Show(_sim.Map, new Vec2(view.Root.position.x, view.Root.position.z), radius, Palette.Select);
+            }
+            else
+            {
+                _selection.Hide();
+            }
+
+            float age = Time.time - _orderMarkTime;
+            if (age < 0.9f)
+            {
+                Color c = _orderMarkColor;
+                c.a *= 1f - age / 0.9f;
+                _orderMark.Show(_sim.Map, _orderMarkPos, Mathf.Lerp(1.5f, 0.5f, age / 0.9f), c);
+            }
+            else
+            {
+                _orderMark.Hide();
+            }
+        }
+
+        // ---- Picking -------------------------------------------------------------------------------------
+
+        /// <summary>The clickable entity closest to the pointer ray, or null.</summary>
+        public Entity Pick(Ray ray)
+        {
+            Entity best = null;
+            float bestScore = 1f;
+            foreach (View v in _views.Values)
+            {
+                if (!v.Pickable) continue;
+                Vector3 to = v.PickCentre - ray.origin;
+                float distance = Vector3.Cross(ray.direction, to).magnitude;
+                float score = distance / v.PickRadius;
+                // A vent sits under its generator; the generator is what the player means.
+                if (v.Entity is Vent vent && _sim.GeneratorOn(vent) != null) continue;
+                if (score >= bestScore) continue;
+                bestScore = score;
+                best = v.Entity;
+            }
+            return best;
+        }
+
+        /// <summary>Where a pointer ray meets the ground.</summary>
+        public bool RaycastGround(Ray ray, out Vec2 hit)
+        {
+            hit = default;
+            const float step = 0.75f;
+            for (float d = 0; d < 400f; d += step)
+            {
+                Vector3 p = ray.origin + ray.direction * d;
+                if (p.y > _sim.Map.HeightAt(new Vec2(p.x, p.z))) continue;
+                float lo = d - step, hi = d;
+                for (int i = 0; i < 10; i++)
+                {
+                    float mid = (lo + hi) / 2f;
+                    p = ray.origin + ray.direction * mid;
+                    if (p.y > _sim.Map.HeightAt(new Vec2(p.x, p.z))) lo = mid; else hi = mid;
+                }
+                hit = new Vec2(p.x, p.z);
+                return p.x >= 0 && p.z >= 0 && p.x <= WorldMap.Extent && p.z <= WorldMap.Extent;
+            }
+            return false;
+        }
+    }
+
+    /// <summary>A flat ring that follows the shape of the ground.</summary>
+    public sealed class GroundRing
+    {
+        private const int Segments = 40;
+        private const float Width = 0.16f;
+        private readonly Renderer _renderer;
+        private readonly Mesh _mesh;
+        private readonly Vector3[] _vertices = new Vector3[Segments * 2];
+        private readonly Color[] _colors = new Color[Segments * 2];
+
+        public GroundRing(Renderer renderer, Mesh mesh)
+        {
+            _renderer = renderer;
+            _mesh = mesh;
+            renderer.GetComponent<MeshFilter>().sharedMesh = mesh;
+            _mesh.MarkDynamic();
+            _mesh.vertices = _vertices;
+            var triangles = new int[Segments * 6];
+            for (int i = 0; i < Segments; i++)
+            {
+                int a = i * 2, b = (i + 1) % Segments * 2, t = i * 6;
+                triangles[t] = a;
+                triangles[t + 1] = a + 1;
+                triangles[t + 2] = b;
+                triangles[t + 3] = b;
+                triangles[t + 4] = a + 1;
+                triangles[t + 5] = b + 1;
+            }
+            _mesh.triangles = triangles;
+        }
+
+        public void Hide() => _renderer.enabled = false;
+
+        public void Show(WorldMap map, Vec2 centre, float radius, Color color)
+        {
+            _renderer.enabled = true;
+            for (int i = 0; i < Segments; i++)
+            {
+                Vec2 dir = Vec2.FromHeading(360f * i / Segments);
+                _vertices[i * 2] = Point(centre + dir * radius);
+                _vertices[i * 2 + 1] = Point(centre + dir * (radius + Width));
+                _colors[i * 2] = _colors[i * 2 + 1] = color;
+            }
+            _mesh.vertices = _vertices;
+            _mesh.colors = _colors;
+            _mesh.RecalculateBounds();
+
+            Vector3 Point(Vec2 p) => new Vector3(p.X, map.HeightAt(p) + 0.14f, p.Z);
+        }
+    }
+}
