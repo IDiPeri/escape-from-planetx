@@ -57,12 +57,13 @@ namespace PlanetX.Game
             var p = new Vec2((e.mousePosition.x - r.x) / r.width * WorldMap.Extent, (r.yMax - e.mousePosition.y) / r.height * WorldMap.Extent);
             if (e.button == 0 && (e.type == EventType.MouseDown || e.type == EventType.MouseDrag))
             {
+                if (e.type == EventType.MouseDown) root.Controls.Log?.Action("LookAt", "mini map");
                 root.Rig.LookAt(p);
                 e.Use();
             }
             else if (e.button == 1 && e.type == EventType.MouseDown)
             {
-                root.Controls.MoveTo(p, e.shift);
+                root.Controls.MoveTo(p, e.shift, "mini map");
                 e.Use();
             }
 

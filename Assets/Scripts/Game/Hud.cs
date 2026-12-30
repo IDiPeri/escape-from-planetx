@@ -41,6 +41,8 @@ namespace PlanetX.Game
         private Astronaut Pilot => Root.Controls.Pilot;
         private Player Me => Root.Controls.Me;
 
+        private void Log(string action, string via = "panel", string note = "") => Root.Controls.Log?.Action(action, via, note: note);
+
         public void RunDeferred()
         {
             if (_deferred.Count == 0) return;
@@ -102,11 +104,11 @@ namespace PlanetX.Game
             y += mapSize + 6;
 
             float third = (w - 8) / 3;
-            if (GUI.Button(new Rect(x, y, third, 22), "Pilot (1)", _theme.SmallButton)) Defer(() => Root.Controls.Focus(Pilot));
-            if (GUI.Button(new Rect(x + third + 4, y, third, 22), "Rover (2)", _theme.SmallButton)) Defer(() => Root.Controls.Focus(Root.Controls.MyRover));
-            if (GUI.Button(new Rect(x + (third + 4) * 2, y, third, 22), "Ship (3)", _theme.SmallButton)) Defer(() => Root.Controls.Focus(Me.Ship));
+            if (GUI.Button(new Rect(x, y, third, 22), "Pilot (1)", _theme.SmallButton)) Defer(() => Root.Controls.Focus(Pilot, "panel"));
+            if (GUI.Button(new Rect(x + third + 4, y, third, 22), "Rover (2)", _theme.SmallButton)) Defer(() => Root.Controls.Focus(Root.Controls.MyRover, "panel"));
+            if (GUI.Button(new Rect(x + (third + 4) * 2, y, third, 22), "Ship (3)", _theme.SmallButton)) Defer(() => Root.Controls.Focus(Me.Ship, "panel"));
             y += 26;
-            if (GUI.Button(new Rect(x, y, w, 22), "Reset camera angle (Home)", _theme.SmallButton)) Defer(Root.Rig.ResetView);
+            if (GUI.Button(new Rect(x, y, w, 22), "Reset camera angle (Home)", _theme.SmallButton)) Defer(() => { Log("ResetCamera"); Root.Rig.ResetView(); });
             y += 30;
 
             const float hintHeight = 38f;
@@ -262,7 +264,7 @@ namespace PlanetX.Game
                 Action("Get out (B)", CommandKind.Exit);
                 bool armed = Root.Controls.DriveStraightArmed;
                 if (GUILayout.Button(armed ? "Cancel drive straight (G)" : "Drive straight... (G)", _theme.Button))
-                    Defer(() => Root.Controls.DriveStraightArmed = !armed);
+                    Defer(() => { Log(armed ? "DisarmDriveStraight" : "ArmDriveStraight"); Root.Controls.DriveStraightArmed = !armed; });
                 Hint("Ignores the safe route. You can go over a cliff this way, but the fall damages the rover.");
             }
             else
@@ -294,7 +296,7 @@ namespace PlanetX.Game
             GUILayout.Label("Spaceship", _theme.Title);
             Text(Sim.ShipReady(Me) ? "Ready to leave the planet!" : "Needs every battery full and a sound hull.");
             if (GUILayout.Button(Sim.ShipReady(Me) ? "BLAST OFF" : "Blast off anyway...", Sim.ShipReady(Me) ? _theme.Button : _theme.DangerButton))
-                Defer(() => { if (Sim.ShipReady(Me)) Root.Controls.OrderFromPanel(CommandKind.Launch, ship); else _dialog = Dialog.LaunchWarning; });
+                Defer(() => { if (Sim.ShipReady(Me)) Root.Controls.OrderFromPanel(CommandKind.Launch, ship); else { Log("LaunchWarning"); _dialog = Dialog.LaunchWarning; } });
             Action($"Repair hull ({Balance.ShipRepairIron} iron, {Balance.ShipRepairCopper} copper per {Balance.ShipRepairAmount:0}%)", CommandKind.RepairShip, ship);
             Action("Install a battery", CommandKind.InstallBattery, ship);
 
@@ -517,7 +519,7 @@ namespace PlanetX.Game
                 if (GUI.enabled && e.type == EventType.MouseDown && r.Contains(e.mousePosition))
                 {
                     Vec2 pos = m.Event.Pos;
-                    Defer(() => Root.Rig.LookAt(pos));
+                    Defer(() => { Log("LookAt", "message"); Root.Rig.LookAt(pos); });
                 }
             }
         }

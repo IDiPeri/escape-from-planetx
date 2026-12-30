@@ -28,6 +28,13 @@ namespace PlanetX.Editor
             };
         }
 
+        [MenuItem("Planet X/Open Action Logs")]
+        public static void OpenActionLogs()
+        {
+            System.IO.Directory.CreateDirectory(Game.ActionLogFiles.Folder);
+            EditorUtility.OpenWithDefaultApp(Game.ActionLogFiles.Folder);
+        }
+
         [MenuItem("Planet X/Repair Project Setup")]
         public static void Ensure()
         {

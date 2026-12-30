@@ -51,6 +51,21 @@ it ends for everybody when the host leaves. Nobody listed? See
 
 There are no imported models. All shapes are built in `Models.cs`.
 
+## Action logs
+
+Every game writes a log of what the player did, to help find steps that the interface could combine. The files stay on
+the PC, are never sent anywhere and contain no player names. The newest 100 are kept.
+
+- **Where:** `%USERPROFILE%\AppData\LocalLow\Planet X\Escape from Planet X\ActionLogs`, or **Planet X > Open Action Logs** in
+  Unity.
+- **Format:** one CSV file per game, one row per action. It opens in Excel.
+- **Columns:** the action, how it was given (`panel`, `key`, `right-click`...), its target, what the pilot was carrying, and
+  how far away the target and the camera were. `Event...` rows are messages from the game, including refused orders.
+  `OrdersDone` marks the moment the pilot has nothing left to do.
+- **Not logged:** scrolling, zooming and turning the camera. `camera_distance` shows how far the player had looked away.
+
+LAN players each log their own actions on their own PC. The code is in `ActionLog.cs` and `ActionLogFiles.cs`.
+
 ## How LAN games work
 
 - **One PC hosts.** Its simulation decides everything. The others send their `Command`s and get the state back ten times

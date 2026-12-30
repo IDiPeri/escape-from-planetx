@@ -211,7 +211,7 @@ namespace PlanetX.Game
             GUILayout.Label(Root.Shared ? "Menu" : "Paused", _theme.Title);
             GUILayout.Label($"Planet number {Root.Seed}" + (Root.Shared ? ". The game goes on while this is open." : ""), _theme.Small);
             if (GUILayout.Button("Continue", _theme.Button)) Defer(() => Root.SetPaused(false));
-            if (GUILayout.Button("How to play", _theme.Button)) Defer(() => _dialog = Dialog.Help);
+            if (GUILayout.Button("How to play", _theme.Button)) Defer(() => { Log("Help", "menu"); _dialog = Dialog.Help; });
             bool edge = GUILayout.Toggle(Root.Rig.EdgeScroll, " Move camera at screen edges", _theme.Toggle);
             if (edge != Root.Rig.EdgeScroll) Defer(() => Root.SetEdgeScroll(edge));
             GUILayout.Space(6);
@@ -261,8 +261,8 @@ namespace PlanetX.Game
                             "Every battery on board will be drained. Generators in the field stay where they are, and so does the rover unless it is parked next to the ship.", _theme.Label);
             GUILayout.FlexibleSpace();
             if (GUILayout.Button("Blast off anyway", _theme.DangerButton))
-                Defer(() => { _dialog = Dialog.None; Root.Controls.OrderFromPanel(CommandKind.Launch, Me.Ship, confirmed: true); });
-            if (GUILayout.Button("Stay on the ground", _theme.Button)) Defer(() => _dialog = Dialog.None);
+                Defer(() => { _dialog = Dialog.None; Root.Controls.OrderFromPanel(CommandKind.Launch, Me.Ship, confirmed: true, via: "dialog"); });
+            if (GUILayout.Button("Stay on the ground", _theme.Button)) Defer(() => { Log("LaunchCancelled", "dialog"); _dialog = Dialog.None; });
         }
 
         private void VictoryPage()

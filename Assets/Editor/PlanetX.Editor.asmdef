@@ -1,7 +1,7 @@
 {
     "name": "PlanetX.Editor",
     "rootNamespace": "PlanetX.Editor",
-    "references": [],
+    "references": ["PlanetX.Game"],
     "includePlatforms": ["Editor"],
     "excludePlatforms": [],
     "allowUnsafeCode": false,

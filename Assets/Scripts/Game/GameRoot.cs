@@ -79,7 +79,11 @@ namespace PlanetX.Game
             ShowMenu();
         }
 
-        private void OnDestroy() => Lan?.Dispose();
+        private void OnDestroy()
+        {
+            Controls?.Log?.Dispose();
+            Lan?.Dispose();
+        }
 
         public void SetEdgeScroll(bool on)
         {
@@ -102,6 +106,7 @@ namespace PlanetX.Game
         {
             Lan.StopBrowsing();
             Load(new LocalSession(seed, PlayerName));
+            Controls.Log = ActionLogFiles.Start(Session, () => Rig.Focus, openToLan ? "LAN host" : "solo");
             State = GameScreen.Playing;
             Controls.Focus(Controls.Pilot);
             if (openToLan) OpenToLan(gameName);
@@ -114,12 +119,14 @@ namespace PlanetX.Game
         {
             if (!(Session is LocalSession local)) return;
             Lan.Host(local, gameName);
+            if (Lan.Hosting) Controls.Log?.Action("OpenToLan", "menu");
             Say(Lan.Hosting ? EventKind.Good : EventKind.Warning, Lan.Hosting ? $"Open on the LAN as \"{gameName}\". Others can join now." : Lan.Error);
         }
 
         public void CloseToLan()
         {
             Lan.StopHosting();
+            Controls.Log?.Action("CloseToLan", "menu");
             Say(EventKind.Info, "Closed to the LAN. You are playing alone again.");
         }
 
@@ -129,6 +136,7 @@ namespace PlanetX.Game
             Notice = null;
             _hud.CloseDialogs();
             Load(client);
+            Controls.Log = ActionLogFiles.Start(Session, () => Rig.Focus, "LAN guest");
             State = GameScreen.Playing;
             Controls.Focus(Controls.Pilot);
             Say(EventKind.Warning, "You have crash-landed, and you are not alone on this planet.");
@@ -137,7 +145,9 @@ namespace PlanetX.Game
 
         public void SetPaused(bool paused)
         {
-            if (State != GameScreen.Menu) State = paused ? GameScreen.Paused : GameScreen.Playing;
+            if (State == GameScreen.Menu) return;
+            Controls.Log?.Action(paused ? "OpenMenu" : "CloseMenu", "");
+            State = paused ? GameScreen.Paused : GameScreen.Playing;
         }
 
         public void Quit()
@@ -151,6 +161,7 @@ namespace PlanetX.Game
 
         private void Load(IGameSession session)
         {
+            Controls?.Log?.Dispose();
             if (World != null) Destroy(World.gameObject);
             Messages.Clear();
             Session = session;
@@ -204,6 +215,7 @@ namespace PlanetX.Game
             Lan.Update();
 
             CollectEvents();
+            Controls.Log?.Update();
             World.Refresh();
             FollowFlight();
             Rig.Refresh(World, panel);
@@ -242,6 +254,7 @@ namespace PlanetX.Game
             {
                 GameEvent e = events.Dequeue();
                 if (State == GameScreen.Menu) continue;
+                Controls.Log?.Event(e);
                 Messages.Add(new Message { Event = e, Time = Time.unscaledTime });
                 if (Messages.Count > MaxMessages) Messages.RemoveAt(0);
             }
