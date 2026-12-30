@@ -133,6 +133,7 @@ namespace PlanetX.Game
         private void Update()
         {
             Lan.Update();
+            KeepPointerInside();
             _hud.RunDeferred();
             float panel = State == GameScreen.Menu ? 0f : _hud.PanelPixels;
 
@@ -151,6 +152,10 @@ namespace PlanetX.Game
                     Rig.HandleInput(panel, overWorld);
                     Controls.HandleInput(overWorld);
                 }
+                else
+                {
+                    Rig.StopEdgeScroll();
+                }
                 // A solo game stops while a dialog is open. A LAN game never may.
                 if (State == GameScreen.Playing && !_hud.DialogOpen) Session.Advance(Time.deltaTime);
             }
@@ -159,6 +164,14 @@ namespace PlanetX.Game
             World.Refresh();
             FollowFlight();
             Rig.Refresh(World, panel);
+        }
+
+        /// <summary>In full screen, stops the pointer from slipping onto a second monitor while scrolling at the edge.</summary>
+        private void KeepPointerInside()
+        {
+            bool keep = State == GameScreen.Playing && Rig.EdgeScroll && Screen.fullScreen && !Application.isEditor;
+            CursorLockMode wanted = keep ? CursorLockMode.Confined : CursorLockMode.None;
+            if (Cursor.lockState != wanted) Cursor.lockState = wanted;
         }
 
         private void CollectEvents()

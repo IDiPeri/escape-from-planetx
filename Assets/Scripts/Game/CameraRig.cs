@@ -8,10 +8,19 @@ namespace PlanetX.Game
     {
         private const float DefaultYaw = 45f, DefaultPitch = 52f, DefaultDistance = 52f;
         private const float MinPitch = 28f, MaxPitch = 85f, MinDistance = 18f, MaxDistance = 120f;
-        private const float EdgePixels = 5f;
+        /// <summary>Depth of the scroll zone as a share of the screen height.</summary>
+        private const float EdgeDepth = 0.04f;
+        /// <summary>The pointer may overshoot a window's edge by this share of the height and still scroll.</summary>
+        private const float EdgeOvershoot = 0.06f;
+        /// <summary>Short wait, so that crossing the zone on the way to the panel does not move the map.</summary>
+        private const float EdgeDelay = 0.12f;
 
         public Camera Camera { get; private set; }
         public bool EdgeScroll { get; set; } = true;
+        /// <summary>Depth of the scroll zone in pixels.</summary>
+        public float EdgeMargin => Mathf.Max(20f, Screen.height * EdgeDepth);
+        /// <summary>Current edge scrolling: direction and strength, -1 to 1 on each axis.</summary>
+        public Vector2 EdgePan { get; private set; }
         /// <summary>Unit the camera stays on, or null.</summary>
         public Unit Following { get; set; }
         public Vec2 Focus => new Vec2(_focus.x, _focus.z);
@@ -22,6 +31,7 @@ namespace PlanetX.Game
         private float _targetYaw = DefaultYaw, _targetPitch = DefaultPitch, _targetDistance = DefaultDistance;
         private float _lift;
         private Vector3 _dragMouse;
+        private float _edgeTime;
 
         public static CameraRig Create()
         {
@@ -69,18 +79,14 @@ namespace PlanetX.Game
             if (Input.GetKey(KeyCode.A) || Input.GetKey(KeyCode.LeftArrow)) pan.x -= 1;
 
             Vector3 mouse = Input.mousePosition;
-            bool inside = mouse.x >= 0 && mouse.y >= 0 && mouse.x <= Screen.width && mouse.y <= Screen.height;
-            if (EdgeScroll && Application.isFocused && inside && pan == Vector2.zero)
-            {
-                if (mouse.x < EdgePixels) pan.x = -1;
-                if (mouse.x > Screen.width - EdgePixels) pan.x = 1;
-                if (mouse.y < EdgePixels) pan.y = -1;
-                if (mouse.y > Screen.height - EdgePixels) pan.y = 1;
-            }
+            bool dragging = Input.GetMouseButton(2);
+            EdgePan = EdgeScroll && Application.isFocused && !dragging && pan == Vector2.zero ? EdgeDirection(mouse, Screen.width - panelPixels) : Vector2.zero;
+            _edgeTime = EdgePan == Vector2.zero ? 0f : _edgeTime + dt;
+            if (_edgeTime >= EdgeDelay) pan = EdgePan;
             Vector2 move = pan * (_distance * 0.9f * dt);
 
             // Middle-drag grabs the ground.
-            if (Input.GetMouseButton(2) && !Input.GetMouseButtonDown(2))
+            if (dragging && !Input.GetMouseButtonDown(2))
             {
                 Vector3 delta = mouse - _dragMouse;
                 float metresPerPixel = 2f * _distance * Mathf.Tan(Camera.fieldOfView * 0.5f * Mathf.Deg2Rad) / Mathf.Max(1, Screen.height);
@@ -100,6 +106,34 @@ namespace PlanetX.Game
             if (Input.GetKey(KeyCode.F)) _targetPitch -= 45f * dt;
             if (Input.GetKeyDown(KeyCode.Home)) ResetView();
             if (mouseOverWorld) _targetDistance *= Mathf.Pow(0.88f, Input.mouseScrollDelta.y);
+        }
+
+        /// <summary>Stops edge scrolling while a menu or dialog is open.</summary>
+        public void StopEdgeScroll()
+        {
+            EdgePan = Vector2.zero;
+            _edgeTime = 0f;
+        }
+
+        /// <summary>
+        /// Scroll zones lie along all four sides of the map itself, so the right one is next to the side panel.
+        /// The far right edge of the screen, beyond the panel, scrolls as well.
+        /// </summary>
+        private Vector2 EdgeDirection(Vector3 mouse, float mapWidth)
+        {
+            float over = Screen.height * EdgeOvershoot;
+            if (mouse.x < -over || mouse.y < -over || mouse.x > Screen.width + over || mouse.y > Screen.height + over) return Vector2.zero;
+            if (mouse.x > mapWidth) return mouse.x >= Screen.width - 3f ? new Vector2(1f, 0f) : Vector2.zero;
+            return new Vector2(
+                Strength(mapWidth - mouse.x) - Strength(mouse.x),
+                Strength(Screen.height - mouse.y) - Strength(mouse.y));
+        }
+
+        /// <summary>Gentle at the inner rim of the zone, full speed from halfway in.</summary>
+        private float Strength(float distanceFromEdge)
+        {
+            float depth = 1f - distanceFromEdge / EdgeMargin;
+            return depth <= 0f ? 0f : Mathf.Lerp(0.35f, 1f, depth * 2f);
         }
 
         public void Refresh(WorldView world, float panelPixels)

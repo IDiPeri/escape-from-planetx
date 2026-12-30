@@ -67,6 +67,7 @@ namespace PlanetX.Game
             bool blocked = Root.State == GameScreen.Paused || DialogOpen;
             GUI.enabled = !blocked;
             DrawBatteryLabels();
+            if (!blocked) DrawScrollMargins();
             DrawMessages();
             DrawPanel();
             GUI.enabled = true;
@@ -400,6 +401,50 @@ namespace PlanetX.Game
                 if (p.z <= 0 || p.x > Screen.width - PanelPixels - 30 * Scale) continue;
                 var r = new Rect(p.x / Scale - 21, (Screen.height - p.y) / Scale - 6, 42, 11);
                 HudTheme.BatteryBars(r, b.Bars, b.Charging, b.Full && b.Holder == HolderKind.Generator);
+            }
+        }
+
+        /// <summary>Semi-transparent bands that show where the pointer scrolls the map. They fade in as it gets close.</summary>
+        private void DrawScrollMargins()
+        {
+            if (Event.current.type != EventType.Repaint || !Root.Rig.EdgeScroll) return;
+            float depth = Root.Rig.EdgeMargin / Scale, mapWidth = Width - PanelWidth;
+            Vector2 mouse = Event.current.mousePosition, pan = Root.Rig.EdgePan;
+            bool overMap = mouse.x <= mapWidth;
+            Band(new Rect(0, 0, depth, Height), new Vector2(-1, 0), mouse.x, -pan.x);
+            Band(new Rect(mapWidth - depth, 0, depth, Height), new Vector2(1, 0), mapWidth - mouse.x, pan.x);
+            Band(new Rect(0, 0, mapWidth, depth), new Vector2(0, -1), mouse.y, pan.y);
+            Band(new Rect(0, Height - depth, mapWidth, depth), new Vector2(0, 1), Height - mouse.y, -pan.y);
+
+            void Band(Rect r, Vector2 outward, float distance, float strength)
+            {
+                bool active = strength > 0f;
+                float near = overMap ? Mathf.Clamp01(1f - (distance - depth) / (depth * 3f)) : 0f;
+                float alpha = active ? 0.16f + 0.16f * strength : 0.10f * near;
+                if (alpha < 0.005f) return;
+
+                // Strongest at the rim, fading towards the map.
+                const int steps = 6;
+                for (int i = 0; i < steps; i++)
+                {
+                    float a = alpha * (i + 1) / steps, t = depth / steps;
+                    Rect strip = outward.x < 0 ? new Rect(r.xMax - (i + 1) * t, r.y, t, r.height)
+                        : outward.x > 0 ? new Rect(r.x + i * t, r.y, t, r.height)
+                        : outward.y < 0 ? new Rect(r.x, r.yMax - (i + 1) * t, r.width, t)
+                        : new Rect(r.x, r.y + i * t, r.width, t);
+                    HudTheme.Fill(strip, Fade(HudTheme.Accent, a));
+                }
+
+                // An arrowhead in the middle of the band.
+                float size = depth * 0.42f, cx = r.x + r.width / 2, cy = r.y + r.height / 2;
+                Color arrow = Fade(Color.white, active ? 0.9f : 0.45f * near);
+                for (float d = 0; d < size; d += 1f)
+                {
+                    float half = size - d, along = d - size / 2;
+                    HudTheme.Fill(outward.x != 0
+                        ? new Rect(cx + along * outward.x, cy - half, 1, half * 2)
+                        : new Rect(cx - half, cy + along * outward.y, half * 2, 1), arrow);
+                }
             }
         }
 
