@@ -65,6 +65,8 @@ the PC, are never sent anywhere and contain no player names. The newest 100 are 
   `OrdersDone` marks the moment the pilot has nothing left to do.
 - **Not logged:** scrolling, zooming and turning the camera. `camera_distance` shows how far the player had looked away.
 
+Findings and plans based on the logs are in [`docs/improvements`](docs/improvements).
+
 LAN players each log their own actions on their own PC. The code is in `ActionLog.cs` and `ActionLogFiles.cs`.
 
 ## How LAN games work
