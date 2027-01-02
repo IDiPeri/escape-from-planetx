@@ -166,7 +166,7 @@ namespace PlanetX.Game
             for (int i = 0; i < 9; i++)
             {
                 float a = i / 9f * Mathf.PI * 2, s = 0.24f + MeshKit.Hash(i, 5, 2) * 0.2f;
-                k.Blob(new Vector3(Mathf.Cos(a) * 1.05f, 0.12f, Mathf.Sin(a) * 1.05f), new Vector3(s, s, s), Palette.Rock, 0.3f, i);
+                k.Add(SurfaceArt.Boulder(i), new Vector3(Mathf.Cos(a) * 1.05f, 0.12f, Mathf.Sin(a) * 1.05f), Vector3.one * s, Quaternion.Euler(i * 40, i * 77, 0), Palette.Rock);
             }
             return k.Build("Vent");
         }
@@ -179,8 +179,8 @@ namespace PlanetX.Game
             {
                 float a = i * 2.4f, d = i * 0.17f, s = 0.55f - i * 0.04f;
                 var pos = new Vector3(Mathf.Cos(a) * d, 0.18f, Mathf.Sin(a) * d);
-                k.Blob(pos, new Vector3(s, s * 0.9f, s), Palette.Rock, 0.35f, i + (int)ore * 20);
-                k.Blob(pos + new Vector3(0.12f, s * 0.6f, 0.1f), new Vector3(s, s, s) * 0.5f, metal, 0.4f, i + 40);
+                k.Add(SurfaceArt.Boulder(i + (int)ore), pos, new Vector3(s, s * 0.9f, s), Quaternion.Euler(0, i * 77, 0), Palette.Rock);
+                k.Add(SurfaceArt.Boulder(i + 1), pos + new Vector3(0.12f, s * 0.6f, 0.1f), Vector3.one * (s * 0.55f), Quaternion.Euler(i * 31, i * 53, 0), metal);
             }
             return k.Build(ore + " deposit");
         }
@@ -188,8 +188,8 @@ namespace PlanetX.Game
         public static Mesh Rock()
         {
             var k = new MeshKit();
-            k.Blob(new Vector3(0, 0.2f, 0), new Vector3(0.6f, 0.42f, 0.5f), Palette.Rock, 0.35f, 3);
-            k.Blob(new Vector3(0.5f, 0.1f, 0.3f), new Vector3(0.28f, 0.22f, 0.25f), Palette.Rock, 0.35f, 4);
+            k.Add(SurfaceArt.Boulder(0), new Vector3(0, 0.2f, 0), new Vector3(0.6f, 0.5f, 0.56f), Quaternion.identity, Palette.Rock);
+            k.Add(SurfaceArt.Boulder(1), new Vector3(0.5f, 0.1f, 0.3f), new Vector3(0.28f, 0.28f, 0.27f), Quaternion.Euler(0, 60, 0), Palette.Rock);
             return k.Build("Rock");
         }
 
@@ -205,9 +205,6 @@ namespace PlanetX.Game
                 case DecorKind.Shrub:
                     k.Blob(new Vector3(0, 0.3f, 0), new Vector3(0.6f, 0.5f, 0.6f), Palette.LeafDark, 0.35f, seed);
                     k.Blob(new Vector3(0.4f, 0.2f, 0.2f), new Vector3(0.4f, 0.35f, 0.4f), Palette.Leaf, 0.35f, seed + 1);
-                    break;
-                default:
-                    k.Blob(new Vector3(0, 0.3f, 0), new Vector3(1f, 0.8f, 0.85f), Palette.Rock, 0.35f, seed);
                     break;
             }
         }

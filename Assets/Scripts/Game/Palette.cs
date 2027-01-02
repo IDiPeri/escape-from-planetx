@@ -9,6 +9,9 @@ namespace PlanetX.Game
         public static readonly Color GroundLow = new Color(0.25f, 0.31f, 0.39f);
         public static readonly Color GroundHigh = new Color(0.38f, 0.45f, 0.54f);
         public static readonly Color Cliff = new Color(0.19f, 0.22f, 0.29f);
+        /// <summary>Lit rock on a cliff. The darker <see cref="Cliff"/> is for the mini map, where cliffs must stand out.</summary>
+        public static readonly Color CliffFace = new Color(0.30f, 0.34f, 0.42f);
+        public static readonly Color Ice = new Color(0.11f, 0.18f, 0.25f);
         public static readonly Color Rough = new Color(0.27f, 0.30f, 0.36f);
         public static readonly Color Gravel = new Color(0.58f, 0.60f, 0.62f);
         public static readonly Color Rock = new Color(0.36f, 0.38f, 0.43f);

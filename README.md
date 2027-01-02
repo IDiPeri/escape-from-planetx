@@ -48,9 +48,11 @@ it ends for everybody when the host leaves. Nobody listed? See
 | `Assets/Scripts/Game` | Graphics, camera, input and interface. It reads the state and sends commands. |
 | `Assets/Editor` | Project setup and the **Planet X** menu |
 | `Assets/Tests` | Tests for the rules and for LAN games |
+| `Tools/Blender` | Script that makes the rocks and ground textures |
 | `Installer` | WiX project that turns the Unity build into an `.msi` |
 
-There are no imported models. All shapes are built in `Models.cs`.
+Ships, units and plants are built from code in `Models.cs`. Rocks, cliffs and ground textures come from a Blender script. You
+only need Blender to change them. See [how the surface is made](docs/advance-visuals-prompts.md).
 
 ## Action logs
 

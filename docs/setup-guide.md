@@ -244,7 +244,7 @@ The game uses Unity's Input Manager. Open **Edit > Project Settings > Player > O
 older is harmless.
 
 **Everything is bright pink**
-A shader failed to compile. Click the two files in `Assets/Resources/Shaders` and read the message in the Inspector.
+A shader failed to compile. Click the files in `Assets/Resources/Shaders` and read the message in the Inspector.
 
 **`UnityEngine` is underlined in red in Visual Studio**
 Close Visual Studio. In Unity click **Edit > Preferences > External Tools > Regenerate project files**, then

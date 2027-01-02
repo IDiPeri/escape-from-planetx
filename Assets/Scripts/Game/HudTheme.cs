@@ -21,8 +21,7 @@ namespace PlanetX.Game
         public HudTheme()
         {
             Label = new GUIStyle(GUI.skin.label) { fontSize = 14, wordWrap = true, richText = false, padding = new RectOffset(0, 0, 1, 1), margin = new RectOffset(0, 0, 1, 1) };
-            Label.normal.textColor = TextColor;
-            Label.hover.textColor = TextColor;
+            Label.normal.textColor = Label.hover.textColor = ForText(TextColor);
             Small = Tinted(Label, 12, FaintColor);
             Value = new GUIStyle(Label) { alignment = TextAnchor.UpperRight };
             Heading = new GUIStyle(Tinted(Label, 12, Accent)) { fontStyle = FontStyle.Bold };
@@ -37,14 +36,16 @@ namespace PlanetX.Game
 
             Field = new GUIStyle(GUI.skin.textField) { fontSize = 14, fixedHeight = 26, alignment = TextAnchor.MiddleLeft, padding = new RectOffset(8, 8, 2, 2) };
             Toggle = new GUIStyle(GUI.skin.toggle) { fontSize = 14 };
-            Toggle.normal.textColor = Toggle.onNormal.textColor = Toggle.hover.textColor = Toggle.onHover.textColor = TextColor;
+            Toggle.normal.textColor = Toggle.onNormal.textColor = Toggle.hover.textColor = Toggle.onHover.textColor = ForText(TextColor);
         }
+
+        /// <summary>In linear colour space Unity darkens style text colours twice, but fills only once. This cancels the extra step.</summary>
+        private static Color ForText(Color c) => QualitySettings.activeColorSpace == ColorSpace.Linear ? c.gamma : c;
 
         private static GUIStyle Tinted(GUIStyle from, int size, Color color)
         {
             var s = new GUIStyle(from) { fontSize = size };
-            s.normal.textColor = color;
-            s.hover.textColor = color;
+            s.normal.textColor = s.hover.textColor = ForText(color);
             return s;
         }
 
@@ -68,7 +69,7 @@ namespace PlanetX.Game
             t.SetPixel(0, 0, background);
             t.Apply();
             state.background = t;
-            state.textColor = text;
+            state.textColor = ForText(text);
         }
 
         public static void Fill(Rect r, Color c)

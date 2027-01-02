@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using PlanetX.Core;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 namespace PlanetX.Game
 {
@@ -18,24 +19,26 @@ namespace PlanetX.Game
             public Renderer[] Bars;
             public Transform Extra;
             public ParticleSystem Particles;
-            public Light EngineLight;
+            public Light Light;
             public Transform CrashSite;
         }
 
         private static readonly int ColorId = Shader.PropertyToID("_Color");
         private static readonly int GlowId = Shader.PropertyToID("_Glow");
         private static readonly int FogId = Shader.PropertyToID("_PXFog");
+        private static readonly int SunShadeId = Shader.PropertyToID("_PXSunShade");
         private static readonly int ExtentId = Shader.PropertyToID("_PXExtent");
 
         private readonly Dictionary<int, View> _views = new Dictionary<int, View>();
         private readonly List<Object> _owned = new List<Object>(); // meshes, materials and textures to free
+        private readonly List<Light> _lights = new List<Light>();
         private readonly List<int> _gone = new List<int>();
         private MaterialPropertyBlock _block;
 
         private IGameSession _session;
         private Simulation _sim;
         private Transform _camera;
-        private Material _solid, _steam, _glow, _ring;
+        private Material _solid, _ground, _rock, _cliff, _ore, _steam, _glow, _ring;
         private readonly Dictionary<string, Mesh> _playerMeshes = new Dictionary<string, Mesh>();
         private Mesh _turbineMesh, _crashMesh, _ventMesh, _ironMesh, _copperMesh, _rockMesh, _quadMesh;
         private readonly Mesh[] _barMeshes = new Mesh[5];
@@ -47,6 +50,8 @@ namespace PlanetX.Game
         private Vec2 _orderMarkPos;
         private Color _orderMarkColor;
 
+        /// <summary>Every lamp in the world, lit or not. Some may have been destroyed.</summary>
+        public IReadOnlyList<Light> Lights => _lights;
         public IEnumerable<View> Views => _views.Values;
         private Player Me => _sim.FindPlayer(_session.LocalPlayerId);
         /// <summary>Entity id to outline, or 0.</summary>
@@ -75,6 +80,12 @@ namespace PlanetX.Game
             var solidShader = Resources.Load<Shader>("Shaders/PlanetXSolid");
             var fxShader = Resources.Load<Shader>("Shaders/PlanetXFx");
             _solid = Own(new Material(solidShader) { name = "Solid" });
+            _ground = Own(SurfaceArt.Ground());
+            _rock = Own(SurfaceArt.Rock("Rock", Palette.Rock));
+            _cliff = Own(SurfaceArt.Rock("Cliff", Palette.CliffFace));
+            _ore = Own(SurfaceArt.Rock("Ore", Color.white)); // vents, deposits and loose rocks bring their own colours
+            _ore.SetFloat("_Dust", 0.15f);
+            _ore.SetFloat("_Gloss", 0.2f);
             _glow = Own(new Material(fxShader) { name = "Glow" });
             _steam = Own(new Material(fxShader) { name = "Steam" });
             _steam.SetFloat("_Dst", 10f);
@@ -92,12 +103,15 @@ namespace PlanetX.Game
             _quadMesh = Own(Models.Quad());
 
             BuildFog();
+            var grid = new SurfaceGrid(_sim.Map);
+            Shader.SetGlobalTexture(SunShadeId, Own(grid.SunShade(SurfaceLighting.TowardsSun)));
             for (int z = 0; z < TerrainBuilder.ChunksPerSide; z++)
                 for (int x = 0; x < TerrainBuilder.ChunksPerSide; x++)
                 {
-                    Part("Ground", Own(TerrainBuilder.Ground(_sim.Map, x, z)), _solid, transform);
+                    Part("Ground", Own(TerrainBuilder.Ground(grid, x, z)), _ground, transform);
                     Part("Scenery", Own(TerrainBuilder.Scenery(_sim.Map, x, z)), _solid, transform);
                 }
+            SurfaceScatter.Create(_sim.Map, transform, _camera, _rock, _cliff);
 
             _selection = new GroundRing(Part("Selection", null, _ring, transform), Own(new Mesh { name = "Selection" }));
             _orderMark = new GroundRing(Part("Order", null, _ring, transform), Own(new Mesh { name = "Order" }));
@@ -116,9 +130,9 @@ namespace PlanetX.Game
             go.AddComponent<MeshFilter>().sharedMesh = mesh;
             var r = go.AddComponent<MeshRenderer>();
             r.sharedMaterial = material;
-            if (material != _solid)
+            if (material == _glow || material == _ring)
             {
-                r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                r.shadowCastingMode = ShadowCastingMode.Off;
                 r.receiveShadows = false;
             }
             return r;
@@ -128,7 +142,7 @@ namespace PlanetX.Game
 
         private void BuildFog()
         {
-            _fog = Own(new Texture2D(WorldMap.Size, WorldMap.Size, TextureFormat.RGBA32, false) { name = "Explored", wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear });
+            _fog = Own(new Texture2D(WorldMap.Size, WorldMap.Size, TextureFormat.RGBA32, false, true) { name = "Explored", wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear });
             _fogPixels = new Color32[WorldMap.Size * WorldMap.Size];
             Shader.SetGlobalTexture(FogId, _fog);
             Shader.SetGlobalFloat(ExtentId, WorldMap.Extent);
@@ -172,13 +186,15 @@ namespace PlanetX.Game
             glow.color = new Color(1f, 0.6f, 0.3f);
             glow.range = 30f;
             glow.intensity = 0f;
-            view.EngineLight = glow;
+            SurfaceLighting.CastSoftShadows(glow, 0.8f, LightShadowResolution.Medium);
+            _lights.Add(glow);
+            view.Light = glow;
             return view;
         }
 
-        private View Add(Entity entity, string viewName, Mesh mesh, float pickRadius)
+        private View Add(Entity entity, string viewName, Mesh mesh, float pickRadius, Material material = null)
         {
-            Renderer r = Part(viewName, mesh, _solid, transform);
+            Renderer r = Part(viewName, mesh, material ? material : _solid, transform);
             var view = new View { Entity = entity, Root = r.transform, PickRadius = pickRadius };
             _views[entity.Id] = view;
             return view;
@@ -204,6 +220,8 @@ namespace PlanetX.Game
                     lamp.range = 26f;
                     lamp.intensity = 2.2f;
                     lamp.color = Palette.Lamp;
+                    SurfaceLighting.CastSoftShadows(lamp, 0.9f, LightShadowResolution.High);
+                    _lights.Add(lamp);
                     view.Extra = lamp.transform;
                     return view;
                 case Generator _:
@@ -218,9 +236,19 @@ namespace PlanetX.Game
                     halo.transform.localPosition = new Vector3(0, 0.55f, 0);
                     halo.transform.localScale = Vector3.one * 3.4f;
                     view.Extra = halo.transform;
+                    // In front of the charge bars, so it lights the ground there and the machine casts a shadow.
+                    Light charge = new GameObject("Charge light").AddComponent<Light>();
+                    charge.transform.SetParent(view.Root, false);
+                    charge.transform.localPosition = new Vector3(0, 0.75f, 0.7f);
+                    charge.type = LightType.Point;
+                    charge.range = 9f;
+                    charge.enabled = false;
+                    SurfaceLighting.CastSoftShadows(charge, 0.85f, LightShadowResolution.Low);
+                    _lights.Add(charge);
+                    view.Light = charge;
                     return view;
                 case Vent v:
-                    view = Add(e, "Vent", _ventMesh, 1.5f);
+                    view = Add(e, "Vent", _ventMesh, 1.5f, _ore);
                     float size = 0.75f + 0.25f * v.Capacity;
                     view.Root.localScale = Vector3.one * size;
                     var steam = new GameObject("Steam");
@@ -229,9 +257,9 @@ namespace PlanetX.Game
                     view.Particles = MakeParticles(steam, _steam, Palette.Steam, 3.2f, 2.6f, 2.0f * size, 0.35f, 8f);
                     return view;
                 case Deposit d:
-                    return Add(e, "Deposit", d.Ore == Ore.Iron ? _ironMesh : _copperMesh, 1.4f);
+                    return Add(e, "Deposit", d.Ore == Ore.Iron ? _ironMesh : _copperMesh, 1.4f, _ore);
                 default:
-                    view = Add(e, "Rock", _rockMesh, 0.6f);
+                    view = Add(e, "Rock", _rockMesh, 0.6f, _ore);
                     view.Root.localScale = Vector3.one * ((Rock)e).Scale;
                     view.Root.localRotation = Quaternion.Euler(0, e.Id * 67f, 0);
                     return view;
@@ -266,7 +294,7 @@ namespace PlanetX.Game
             fade.color = gradient;
             var renderer = go.GetComponent<ParticleSystemRenderer>();
             renderer.sharedMaterial = material;
-            renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            renderer.shadowCastingMode = ShadowCastingMode.Off;
             return ps;
         }
 
@@ -366,7 +394,8 @@ namespace PlanetX.Game
             view.CrashSite.position = GroundPoint(ship.Pos);
             ParticleSystem.EmissionModule emission = view.Particles.emission;
             emission.rateOverTime = thrust * 160f;
-            view.EngineLight.intensity = thrust * 3f;
+            view.Light.intensity = thrust * 4f;
+            view.Light.enabled = thrust > 0f;
         }
 
         private bool AboardShip(Unit u)
@@ -499,22 +528,29 @@ namespace PlanetX.Game
             }
             view.PickCentre = view.Root.position + Vector3.up * 0.5f;
 
+            // Energy flowing in makes the whole battery pulse, and the fuller it is the brighter it gets.
+            Color energy = b.Bars <= 1 && !b.Full ? Palette.EnergyLow : Palette.Energy;
+            float beat = 0.5f + 0.5f * Mathf.Sin(Time.time * Mathf.PI * 2f / (b.Full ? 3.2f : 1.4f) + b.Id);
+            bool charging = plugged && b.Charging && !b.Full;
             for (int i = 0; i < 5; i++)
             {
                 bool lit = i < b.Bars;
                 bool filling = b.Charging && i == b.Bars && Mathf.Repeat(Time.time, 1f) < 0.5f; // the next bar blinks
-                Color c = lit || filling ? (b.Bars <= 1 ? Palette.EnergyLow : Palette.Energy) : Palette.BarOff;
-                SetTint(view.Bars[i], c, 1.2f);
+                Color c = lit || filling ? energy : Palette.BarOff;
+                float glow = !(lit || filling) ? 1f : charging || plugged && b.Full ? Mathf.Lerp(1.5f, 2.6f, beat) : 1.1f;
+                SetTint(view.Bars[i], c, glow);
             }
 
             // Fully charged and still plugged in: a slow, faint throb.
             bool glowing = plugged && b.Full;
             if (view.Extra.gameObject.activeSelf != glowing) view.Extra.gameObject.SetActive(glowing);
+            view.Light.enabled = charging || glowing;
+            view.Light.color = energy;
+            view.Light.intensity = glowing ? Mathf.Lerp(0.7f, 2.0f, beat) : Mathf.Lerp(0.7f, 1.3f, beat) * (0.8f + 0.7f * b.Charge);
             if (glowing)
             {
-                float pulse = 0.5f + 0.5f * Mathf.Sin(Time.time * Mathf.PI * 2f / 3.2f);
                 Color c = Palette.Energy;
-                c.a = Mathf.Lerp(0.08f, 0.42f, pulse);
+                c.a = Mathf.Lerp(0.04f, 0.22f, beat);
                 view.Extra.rotation = _camera.rotation;
                 SetTint(view.Extra.GetComponent<Renderer>(), c, 1f);
             }
@@ -677,7 +713,7 @@ namespace PlanetX.Game
                 Vec2 dir = Vec2.FromHeading(360f * i / Segments);
                 _vertices[i * 2] = Point(centre + dir * radius);
                 _vertices[i * 2 + 1] = Point(centre + dir * (radius + Width));
-                _colors[i * 2] = _colors[i * 2 + 1] = color;
+                _colors[i * 2] = _colors[i * 2 + 1] = color.linear; // mesh colours are not converted by Unity
             }
             _mesh.vertices = _vertices;
             _mesh.colors = _colors;

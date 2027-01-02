@@ -1,7 +1,7 @@
 {
     "name": "PlanetX.Tests",
     "rootNamespace": "PlanetX.Tests",
-    "references": ["PlanetX.Core", "PlanetX.Net", "UnityEngine.TestRunner", "UnityEditor.TestRunner"],
+    "references": ["PlanetX.Core", "PlanetX.Net", "PlanetX.Game", "UnityEngine.TestRunner", "UnityEditor.TestRunner"],
     "includePlatforms": ["Editor"],
     "excludePlatforms": [],
     "allowUnsafeCode": false,

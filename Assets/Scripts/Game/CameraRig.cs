@@ -16,6 +16,7 @@ namespace PlanetX.Game
         private const float EdgeDelay = 0.12f;
 
         public Camera Camera { get; private set; }
+        public SurfaceFx Fx { get; private set; }
         public bool EdgeScroll { get; set; } = true;
         /// <summary>Depth of the scroll zone in pixels.</summary>
         public float EdgeMargin => Mathf.Max(20f, Screen.height * EdgeDepth);
@@ -25,6 +26,8 @@ namespace PlanetX.Game
         public Unit Following { get; set; }
         public Vec2 Focus => new Vec2(_focus.x, _focus.z);
         public float Distance => _distance;
+        /// <summary>The spot on the ground in the middle of the view.</summary>
+        public Vector3 FocusPoint => _focus;
 
         private Vector3 _focus, _targetFocus;
         private float _yaw = DefaultYaw, _pitch = DefaultPitch, _distance = DefaultDistance;
@@ -45,6 +48,7 @@ namespace PlanetX.Game
             rig.Camera.clearFlags = CameraClearFlags.SolidColor;
             rig.Camera.backgroundColor = Palette.Sky;
             go.AddComponent<AudioListener>();
+            rig.Fx = go.AddComponent<SurfaceFx>();
             return rig;
         }
 

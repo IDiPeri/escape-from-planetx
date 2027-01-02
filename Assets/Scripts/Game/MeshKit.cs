@@ -5,7 +5,7 @@ using UnityEngine.Rendering;
 namespace PlanetX.Game
 {
     /// <summary>
-    /// Builds flat-shaded, vertex-coloured meshes from simple shapes, so the game needs no imported models.
+    /// Builds flat-shaded, vertex-coloured meshes from simple shapes, so most things need no imported models.
     /// Shapes are placed relative to <see cref="Origin"/>, <see cref="Rotation"/> and <see cref="Scale"/>.
     /// </summary>
     public sealed class MeshKit
@@ -15,6 +15,7 @@ namespace PlanetX.Game
         public float Scale = 1f;
 
         private readonly List<Vector3> _vertices = new List<Vector3>();
+        private readonly List<Vector3> _normals = new List<Vector3>(); // zero where the face decides
         private readonly List<Color> _colors = new List<Color>();
         private readonly List<int> _triangles = new List<int>();
 
@@ -37,9 +38,26 @@ namespace PlanetX.Game
             _vertices.Add(Origin + Rotation * (c * Scale));
             for (int k = 0; k < 3; k++)
             {
+                _normals.Add(Vector3.zero);
                 _colors.Add(color);
                 _triangles.Add(i + k);
             }
+        }
+
+        /// <summary>Adds an imported mesh with its own smooth normals. Its vertex alpha is kept, its colour is multiplied.</summary>
+        public void Add(Mesh mesh, Vector3 centre, Vector3 scale, Quaternion turn, Color color)
+        {
+            int first = _vertices.Count;
+            Vector3[] vertices = mesh.vertices, normals = mesh.normals;
+            Color[] colors = mesh.colors;
+            var flatten = new Vector3(1f / scale.x, 1f / scale.y, 1f / scale.z);
+            for (int i = 0; i < vertices.Length; i++)
+            {
+                _vertices.Add(Origin + Rotation * ((centre + turn * Vector3.Scale(vertices[i], scale)) * Scale));
+                _normals.Add((Rotation * (turn * Vector3.Scale(normals[i], flatten))).normalized);
+                _colors.Add(colors.Length > 0 ? colors[i] * color : color);
+            }
+            foreach (int t in mesh.triangles) _triangles.Add(first + t);
         }
 
         /// <summary>Adds a triangle facing away from a point inside the shape.</summary>
@@ -149,6 +167,13 @@ namespace PlanetX.Game
             mesh.SetColors(_colors);
             mesh.SetTriangles(_triangles, 0);
             mesh.RecalculateNormals();
+            if (_normals.Exists(n => n != Vector3.zero))
+            {
+                Vector3[] faces = mesh.normals;
+                for (int i = 0; i < faces.Length; i++)
+                    if (_normals[i] != Vector3.zero) faces[i] = _normals[i];
+                mesh.SetNormals(faces);
+            }
             mesh.RecalculateBounds();
             return mesh;
         }

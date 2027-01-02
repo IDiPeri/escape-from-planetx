@@ -55,24 +55,9 @@ namespace PlanetX.Game
 
         private void Awake()
         {
-            QualitySettings.vSyncCount = 1;
-            QualitySettings.antiAliasing = 4;
-            QualitySettings.shadowDistance = 170f;
-            QualitySettings.pixelLightCount = 4;
-
-            RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
-            RenderSettings.ambientLight = new Color(0.27f, 0.29f, 0.34f);
-            RenderSettings.skybox = null;
-            var sun = new GameObject("Distant sun").AddComponent<Light>();
-            sun.type = LightType.Directional;
-            sun.color = new Color(0.88f, 0.92f, 1f);
-            sun.intensity = 0.85f;
-            sun.shadows = LightShadows.Soft;
-            sun.shadowStrength = 0.75f;
-            sun.transform.rotation = Quaternion.Euler(46f, -20f, 0f);
-
             Lan = new LanService();
             Rig = CameraRig.Create();
+            SurfaceLighting.Create(Rig);
             Rig.EdgeScroll = PlayerPrefs.GetInt(EdgeScrollKey, 1) != 0;
             _hud = gameObject.AddComponent<Hud>();
             _hud.Root = this;
@@ -166,6 +151,7 @@ namespace PlanetX.Game
             Messages.Clear();
             Session = session;
             World = WorldView.Create(Session, Rig.transform);
+            Rig.Fx.Lights = World.Lights;
             Controls = new PlayerControls(Session, World, Rig);
             Rig.LookAt(Controls.Me.Ship.Pos, true);
             Rig.SetLift(0);

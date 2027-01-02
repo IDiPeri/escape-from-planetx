@@ -1,23 +1,23 @@
-// Vertex-coloured, flat-shaded surfaces for everything solid.
-// Vertex alpha 1 = normal, 0 = fully self-lit. Ground that has not been explored yet is darkened.
+// Vertex-coloured, flat-shaded surfaces for structures, units and plants.
+// Vertex alpha 1 = normal, 0 = fully self-lit. Self-lit parts are brighter than white, which makes them bloom.
 Shader "PlanetX/Solid"
 {
     Properties
     {
         _Color ("Tint", Color) = (1,1,1,1)
         _Glow ("Glow", Float) = 1
+        _Brightness ("Brightness of self-lit parts", Float) = 2.2
     }
     SubShader
     {
         Tags { "RenderType"="Opaque" }
         CGPROGRAM
-        #pragma surface surf Lambert addshadow
+        #pragma surface surf Lambert fullforwardshadows addshadow
         #pragma target 3.0
+        #include "PlanetXExplored.cginc"
 
-        sampler2D _PXFog;   // set globally by WorldView
-        float _PXExtent;
         fixed4 _Color;
-        float _Glow;
+        float _Glow, _Brightness;
 
         struct Input
         {
@@ -27,11 +27,9 @@ Shader "PlanetX/Solid"
 
         void surf (Input IN, inout SurfaceOutput o)
         {
-            float explored = tex2D(_PXFog, IN.worldPos.xz / max(_PXExtent, 1)).r;
-            float light = lerp(0.16, 1, explored);
-            float3 c = IN.color.rgb * _Color.rgb * light;
+            float3 c = GammaToLinearSpace(IN.color.rgb) * _Color.rgb * ExploredLight(IN.worldPos);
             o.Albedo = c * IN.color.a;
-            o.Emission = c * (1 - IN.color.a) * _Glow;
+            o.Emission = c * (1 - IN.color.a) * _Glow * _Brightness;
             o.Alpha = 1;
         }
         ENDCG
