@@ -1,6 +1,7 @@
-// Ship, rover, generator and battery: painted panels, bare metal, rubber, glass and lamps.
+// Ship, rover, generator, battery and pilot: painted panels, bare metal, rubber, cloth, glass and lamps.
 // MachineArt.cs fills the meshes. Vertex colour = tint, alpha = baked ambient occlusion.
-// UV = metallic, smoothness, texture layer (-1 for none), light given off. UV2.x = how exposed an edge is.
+// UV = metallic, smoothness, texture layer (-1 for none), light given off. UV2 = how exposed an edge is,
+// and how high the part is above the ground (m).
 Shader "PlanetX/Machine"
 {
     Properties
@@ -37,7 +38,7 @@ Shader "PlanetX/Machine"
             float4 tint : COLOR;
             float4 look;
             float4 local;       // xyz position on the model, w exposed edge
-            float3 localNormal;
+            float4 localNormal; // w height of the part above the ground
         };
 
         void vert (inout appdata_full v, out Input o)
@@ -45,12 +46,12 @@ Shader "PlanetX/Machine"
             UNITY_INITIALIZE_OUTPUT(Input, o);
             o.look = v.texcoord;
             o.local = float4(v.vertex.xyz, v.texcoord1.x);
-            o.localNormal = v.normal;
+            o.localNormal = float4(v.normal, v.texcoord1.y);
         }
 
         void surf (Input IN, inout SurfaceOutputPlanet o)
         {
-            float3 at = IN.local.xyz, side = normalize(IN.localNormal), normal = normalize(IN.worldNormal);
+            float3 at = IN.local.xyz, side = normalize(IN.localNormal.xyz), normal = normalize(IN.worldNormal);
             float metallic = IN.look.x, smoothness = IN.look.y, textured = step(-0.5, IN.look.z);
             // The pattern sits on the model, not in the world, so it moves along.
             SurfaceLayer s = SampleTriplanar(at / MACHINE_TILE + 0.13, side, max(0, round(IN.look.z)));
@@ -72,7 +73,7 @@ Shader "PlanetX/Machine"
             smoothness *= 1 - soot * 0.6;
 
             // Dust clings to the lower parts and lies on top of everything.
-            float low = saturate(1 - at.y / _DustHeight) * 0.6;
+            float low = saturate(1 - (at.y + IN.localNormal.w) / _DustHeight) * 0.6;
             float lying = smoothstep(0.75, 1, normal.y) * 0.22;
             float dust = saturate(low + lying + patchy * 0.35 * (low + lying)) * (0.25 + 0.75 * textured);
             colour = lerp(colour, _DustColor.rgb, dust);

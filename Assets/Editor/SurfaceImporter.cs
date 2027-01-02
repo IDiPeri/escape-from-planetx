@@ -3,11 +3,13 @@ using UnityEngine;
 
 namespace PlanetX.Editor
 {
-    /// <summary>Import settings for what Tools/Blender/surface_assets.py writes, so that a new export needs no clicks.</summary>
+    /// <summary>Import settings for what the scripts in Tools/Blender write, so that a new export needs no clicks.</summary>
     public sealed class SurfaceImporter : AssetPostprocessor
     {
         private const string Folder = "Assets/Resources/Surface/";
-        private const int Layers = 3; // dust, gravel, rock: one above the other in each image
+
+        /// <summary>Each image holds its layers one above the other.</summary>
+        private static int Layers(string path) => path.Contains("Machine") ? 4 : path.Contains("Plant") ? 2 : 3;
 
         private void OnPreprocessTexture()
         {
@@ -18,7 +20,7 @@ namespace PlanetX.Editor
             settings.textureType = TextureImporterType.Default;
             settings.textureShape = TextureImporterShape.Texture2DArray;
             settings.flipbookColumns = 1;
-            settings.flipbookRows = Layers;
+            settings.flipbookRows = Layers(assetPath);
             settings.sRGBTexture = assetPath.Contains("Albedo"); // everything else is data, not colour
             settings.alphaSource = TextureImporterAlphaSource.FromInput;
             settings.alphaIsTransparency = false;

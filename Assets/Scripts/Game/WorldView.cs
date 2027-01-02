@@ -21,7 +21,14 @@ namespace PlanetX.Game
             public ParticleSystem Particles;
             public Light Light;
             public Transform CrashSite;
+            public PilotRig Pilot;
+            /// <summary>How far the pilot is drawn from where the simulation has them, to get close to what they mine.</summary>
+            public Vector2 Shift;
+            public float Heading;
         }
+
+        /// <summary>From the pilot to the middle of a deposit while the pickaxe is in use.</summary>
+        private const float MiningDistance = 1.7f;
 
         private static readonly int ColorId = Shader.PropertyToID("_Color");
         private static readonly int GlowId = Shader.PropertyToID("_Glow");
@@ -38,7 +45,7 @@ namespace PlanetX.Game
         private IGameSession _session;
         private Simulation _sim;
         private Transform _camera;
-        private Material _solid, _machine, _shipHull, _ground, _rock, _cliff, _ore, _steam, _glow, _ring;
+        private Material _solid, _machine, _suit, _shipHull, _plant, _ground, _rock, _cliff, _ore, _steam, _glow, _ring;
         private readonly Dictionary<string, Mesh> _playerMeshes = new Dictionary<string, Mesh>();
         private Mesh _turbineMesh, _crashMesh, _ventMesh, _ironMesh, _copperMesh, _rockMesh, _quadMesh;
         private readonly Mesh[] _barMeshes = new Mesh[5];
@@ -81,6 +88,8 @@ namespace PlanetX.Game
             var fxShader = Resources.Load<Shader>("Shaders/PlanetXFx");
             _solid = Own(new Material(solidShader) { name = "Solid" });
             _machine = Own(MachineArt.Material("Machine", 1.1f, 0f));
+            _suit = Own(MachineArt.Material("Suit", 0.55f, 0f));
+            _plant = Own(SurfaceArt.Plant());
             _shipHull = Own(MachineArt.Material("Ship", 2.4f, 4.2f));
             _ground = Own(SurfaceArt.Ground());
             _rock = Own(SurfaceArt.Rock("Rock", Palette.Rock));
@@ -109,11 +118,8 @@ namespace PlanetX.Game
             Shader.SetGlobalTexture(SunShadeId, Own(grid.SunShade(SurfaceLighting.TowardsSun)));
             for (int z = 0; z < TerrainBuilder.ChunksPerSide; z++)
                 for (int x = 0; x < TerrainBuilder.ChunksPerSide; x++)
-                {
                     Part("Ground", Own(TerrainBuilder.Ground(grid, x, z)), _ground, transform);
-                    Part("Scenery", Own(TerrainBuilder.Scenery(_sim.Map, x, z)), _solid, transform);
-                }
-            SurfaceScatter.Create(_sim.Map, transform, _camera, _rock, _cliff);
+            SurfaceScatter.Create(_sim.Map, transform, _camera, _rock, _cliff, _plant);
 
             _selection = new GroundRing(Part("Selection", null, _ring, transform), Own(new Mesh { name = "Selection" }));
             _orderMark = new GroundRing(Part("Order", null, _ring, transform), Own(new Mesh { name = "Order" }));
@@ -163,12 +169,12 @@ namespace PlanetX.Game
 
         // ---- Building views ------------------------------------------------------------------------------
 
-        /// <summary>A mesh in its owner's colour, from Blender unless told how to build it. Players with the same colour share it.</summary>
-        private Mesh PlayerMesh(string meshName, Entity owned, System.Func<Color, Mesh> build = null)
+        /// <summary>A mesh in its owner's colour, made in Blender. Players with the same colour share it.</summary>
+        private Mesh PlayerMesh(string meshName, Entity owned)
         {
             Color trim = Palette.OfPlayer(owned.OwnerId);
             string key = meshName + trim;
-            if (!_playerMeshes.TryGetValue(key, out Mesh mesh)) _playerMeshes[key] = mesh = Own(build != null ? build(trim) : MachineArt.Build(meshName, trim));
+            if (!_playerMeshes.TryGetValue(key, out Mesh mesh)) _playerMeshes[key] = mesh = Own(MachineArt.Build(meshName, trim));
             return mesh;
         }
 
@@ -223,7 +229,15 @@ namespace PlanetX.Game
                 case Ship ship:
                     return BuildShip(ship);
                 case Astronaut _:
-                    return Add(e, "Astronaut", PlayerMesh("Astronaut", e, Models.Astronaut), 1.3f);
+                    view = Add(e, "Astronaut", null, 1.3f);
+                    view.Pilot = new PilotRig(view.Root, (part, parent) => Part(part, PlayerMesh(part, e), _suit, parent).transform);
+                    var chips = new GameObject("Chips");
+                    chips.transform.SetParent(view.Root, false);
+                    chips.transform.localRotation = Quaternion.Euler(-90, 0, 0);
+                    view.Particles = MakeParticles(chips, _glow, new Color(1f, 0.72f, 0.38f, 0.9f), 0.45f, 3.2f, 0.07f, 0.04f, 48f);
+                    ParticleSystem.MainModule fall = view.Particles.main;
+                    fall.gravityModifier = 0.9f;
+                    return view;
                 case Rover _:
                     view = Add(e, "Rover", PlayerMesh("Rover", e), 2.2f, _machine);
                     var lamp = new GameObject("Headlight").AddComponent<Light>();
@@ -427,11 +441,47 @@ namespace PlanetX.Game
             Vector3 ground = GroundPoint(SmoothPosition(a));
             bool walking = Vec2.Distance(a.Pos, a.PrevPos) > 0.01f;
             bool working = !walking && a.Current != null && a.Current.Work > 0;
-            float bob = walking ? Mathf.Abs(Mathf.Sin(Time.time * 9f)) * 0.12f : 0f;
-            float swing = working ? Mathf.Sin(Time.time * 11f) * 14f + 10f : walking ? 5f : 0f;
-            view.Root.position = ground + Vector3.up * bob;
-            view.Root.rotation = Quaternion.Euler(0, Mathf.LerpAngle(a.PrevHeading, a.Heading, _session.Interpolation), 0) * Quaternion.Euler(swing, 0, 0);
-            view.PickCentre = ground + Vector3.up;
+            bool mining = working && a.Current.Command.Kind == CommandKind.Mine;
+
+            // Work is done from up to a few metres away. Show the pilot facing it, and at arm's length from ore.
+            float heading = Mathf.LerpAngle(a.PrevHeading, a.Heading, _session.Interpolation);
+            var shift = Vector2.zero;
+            Entity target = working ? _sim.Find(a.Current.Command.TargetId) : null;
+            if (target != null)
+            {
+                var to = new Vector2(target.Pos.X - a.Pos.X, target.Pos.Z - a.Pos.Z);
+                if (to.sqrMagnitude > 0.01f) heading = Mathf.Atan2(to.x, to.y) * Mathf.Rad2Deg;
+                if (mining) shift = to.normalized * Mathf.Max(0f, to.magnitude - MiningDistance);
+            }
+            bool stepping = (view.Shift - shift).sqrMagnitude > 0.001f;
+            view.Shift = visible ? Vector2.MoveTowards(view.Shift, shift, Balance.WalkSpeed * 0.6f * Time.deltaTime) : shift;
+            view.Heading = visible ? Mathf.MoveTowardsAngle(view.Heading, heading, 720f * Time.deltaTime) : heading;
+            view.Root.position = GroundPoint(new Vec2(ground.x + view.Shift.x, ground.z + view.Shift.y));
+            view.Root.rotation = Quaternion.Euler(0, view.Heading, 0);
+            view.PickCentre = view.Root.position + Vector3.up;
+            if (!visible) return;
+
+            bool hit = view.Pilot.Pose(new PilotRig.State
+            {
+                Walking = walking || stepping,
+                Working = working,
+                Mining = mining && !stepping,
+                Work = working ? Smooth(a.Current.Work) : 0f,
+                CarryRight = Holds(a, _sim.Batteries),
+                CarryLeft = Holds(a, _sim.Generators),
+                Time = Time.time,
+                DeltaTime = Time.deltaTime
+            }, p => _sim.Map.HeightAt(new Vec2(p.x, p.z)));
+            if (!hit) return;
+            view.Particles.transform.position = view.Pilot.Point + Vector3.up * 0.12f;
+            view.Particles.Emit(14);
+        }
+
+        private static bool Holds(Astronaut a, IEnumerable<Item> items)
+        {
+            foreach (Item item in items)
+                if (item.HeldBy(HolderKind.Astronaut, a.Id)) return true;
+            return false;
         }
 
         private void RefreshRover(Rover r)
@@ -586,10 +636,19 @@ namespace PlanetX.Game
         private void Carry(View view, Item item, int slot, Vector3[] roverSlots, float scale)
         {
             if (!_views.TryGetValue(item.HolderId, out View holder)) return;
-            Vector3 local = item.Holder == HolderKind.Rover
-                ? roverSlots[Mathf.Min(slot, roverSlots.Length - 1)]
-                : new Vector3(item is Battery ? 0.35f : -0.35f, 0.75f, 0.65f);
-            view.Root.position = holder.Root.TransformPoint(local);
+            if (item.Holder == HolderKind.Rover)
+            {
+                view.Root.position = holder.Root.TransformPoint(roverSlots[Mathf.Min(slot, roverSlots.Length - 1)]);
+            }
+            else
+            {
+                // In front of the pilot, or put down beside them while they swing the pickaxe.
+                float side = item is Battery ? 1f : -1f;
+                Vector3 held = holder.Root.TransformPoint(new Vector3(0.35f * side, 0.75f, 0.65f));
+                Vector3 down = holder.Root.TransformPoint(new Vector3(0.95f * side, 0, -0.35f));
+                down.y = _sim.Map.HeightAt(new Vec2(down.x, down.z));
+                view.Root.position = Vector3.Lerp(held, down, Mathf.SmoothStep(0f, 1f, holder.Pilot.MiningWeight));
+            }
             view.Root.rotation = holder.Root.rotation;
             view.Root.localScale = Vector3.one * scale;
         }

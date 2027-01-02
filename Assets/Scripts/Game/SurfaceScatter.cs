@@ -6,7 +6,7 @@ using UnityEngine.Rendering;
 namespace PlanetX.Game
 {
     /// <summary>
-    /// Places the rocks modelled in Blender: boulders, cliff faces and pebbles. They share a few meshes and materials, so
+    /// Places the plants and rocks modelled in Blender: trees, shrubs, boulders, cliff faces and pebbles. They share a few meshes and materials, so
     /// the graphics card draws them in batches (GPU instancing). They are only for looks; <see cref="WorldMap"/> decides
     /// where anyone can go.
     /// </summary>
@@ -27,13 +27,14 @@ namespace PlanetX.Game
         private Material _rock, _cliff;
         private Transform _camera;
 
-        public static void Create(WorldMap map, Transform parent, Transform cameraTransform, Material rock, Material cliff)
+        public static void Create(WorldMap map, Transform parent, Transform cameraTransform, Material rock, Material cliff, Material plant)
         {
-            var scatter = new GameObject("Rocks").AddComponent<SurfaceScatter>();
+            var scatter = new GameObject("Plants and rocks").AddComponent<SurfaceScatter>();
             scatter.transform.SetParent(parent, false);
             scatter._rock = rock;
             scatter._cliff = cliff;
             scatter._camera = cameraTransform;
+            scatter.PlacePlants(map, plant);
             scatter.PlaceBoulders(map);
             scatter.PlaceCliffs(map);
             scatter.PlacePebbles(map);
@@ -47,6 +48,19 @@ namespace PlanetX.Game
             go.transform.localScale = scale;
             go.AddComponent<MeshFilter>().sharedMesh = mesh;
             go.AddComponent<MeshRenderer>().sharedMaterial = material;
+        }
+
+        private void PlacePlants(WorldMap map, Material material)
+        {
+            int n = 0;
+            foreach (Decor d in map.Decor)
+            {
+                n++;
+                if (d.Kind == DecorKind.Boulder) continue;
+                int kind = (int)(MeshKit.Hash(n, 3, 9) * 97);
+                Mesh mesh = d.Kind == DecorKind.Tree ? SurfaceArt.Tree(kind) : SurfaceArt.Shrub(kind);
+                Put(mesh, material, new Vector3(d.Pos.X, map.HeightAt(d.Pos), d.Pos.Z), Quaternion.Euler(0, d.Heading, 0), Vector3.one * d.Scale);
+            }
         }
 
         private void PlaceBoulders(WorldMap map)

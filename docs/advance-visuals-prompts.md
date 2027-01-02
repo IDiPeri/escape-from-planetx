@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Date** | 2027-01-02 |
-| **Goal** | A more realistic planet surface and machines, glowing light sources and soft shadows |
+| **Goal** | A more realistic planet surface, machines, plants and pilot, glowing light sources and soft shadows |
 | **Made with** | Claude Code (Claude Opus 5.6), Unity 6000.3.31f1, Blender 4.5.18 LTS |
 
 ## Prompt 1
@@ -64,15 +64,38 @@ Claude asked no follow-up questions. It made these choices itself:
 | Lighting | A lamp above the ship's door lights the ground with soft shadows and haze. Tail lights, beacon and headlights glow. | `WorldView.cs` |
 | Reflections | The probe is twice as sharp, for metal and glass | `SurfaceLighting.cs` |
 
+## Prompt 3
+
+> now make the pilot and the plants look more realistic including adding some moving legs and arms for the pilot when walking and using the pick axe
+
+Claude asked no follow-up questions. It made these choices itself:
+
+| Choice | Why |
+|---|---|
+| Pose the pilot in code instead of playing recorded animations | Feet can follow the distance really walked, so they do not slide, and the pickaxe can follow the mining work. |
+| Draw the pilot closer to the ore than the simulation has them | Mining works from over 2 m away, and the pickaxe would hit the air. The rules are unchanged. |
+| Put carried items on the ground while mining | Both hands are on the pickaxe. |
+| Use the hands for all other work | A pickaxe makes no sense for repairs or batteries. |
+| Keep the plants maroon | It is the look of this planet. |
+
+| Part | How | Where |
+|---|---|---|
+| Pilot | 13 jointed parts and a pickaxe: suit with folds, gold visor, life support, helmet lamps. The trim shows the owner's colour. | `Tools/Blender/machine_assets.py`, `MachineArt.cs` |
+| Movement | Hands and feet are placed first, then elbows and knees bend to fit. Walking, mining (two swings per ore, with sparks), other work, carrying, standing. | `PilotRig.cs` |
+| Plants | 3 trees and 3 shrubs with bark and single leaves, drawn with instancing | `Tools/Blender/plant_assets.py`, `SurfaceScatter.cs` |
+| Leaves | Veins, light shining through, slight colour differences, a little wind | `PlanetXPlant.shader` |
+
 ## Measured
 
-Time per frame at 1600 x 900, in staged views. The views after prompt 2 are closer to the machines, so the columns
-are not an exact comparison. 16.7 ms is 60 frames per second.
+Time per frame at 1600 x 900, in staged views. The views differ between the prompts, so the
+columns are not an exact comparison. 16.7 ms is 60 frames per second.
 
-| Graphics card | Before | After prompt 1 | After prompt 2 |
-|---|---|---|---|
-| NVIDIA RTX 3050 Laptop | about 2 ms | 4.5 to 7.5 ms | 4.8 to 8.8 ms |
-| Intel Iris Xe | not measured | 8.8 to 18.8 ms | 10.7 to 24.9 ms |
+| Graphics card | Before | After prompt 1 | After prompt 2 | After prompt 3 |
+|---|---|---|---|---|
+| NVIDIA RTX 3050 Laptop | about 2 ms | 4.5 to 7.5 ms | 4.8 to 8.8 ms | 4.8 to 5.9 ms |
+| Intel Iris Xe | not measured | 8.8 to 18.8 ms | 10.7 to 24.9 ms | 10.3 to 15.7 ms |
+
+Prompt 3 was measured with the pilot and among plants, not at a busy generator, which is the slowest view.
 
 Hiding the new machines in the slowest view on Intel saved 1.4 ms of 24.9 ms.
 
@@ -80,7 +103,8 @@ Hiding the new machines in the slowest view on Intel saved 1.4 ms of 24.9 ms.
 
 - On Intel graphics the busiest scenes run at about 40 frames per second. Most of that time goes into the ground where several
   lamps light it at once.
-- The pilot and the plants keep their simple look.
+- The pilot jogs at the one speed the game has; there is no slow walk.
+- Plants sway in the wind but do not react to anyone walking or driving through them.
 - Cliffs cast shadows through the dusty air, but ships and rocks do not. They do cast normal shadows on the ground.
 - Reflections show the sky and the surroundings roughly. They are not exact mirror images.
 - The mini map keeps its simple colours and does not show ice.
@@ -89,6 +113,8 @@ Hiding the new machines in the slowest view on Intel saved 1.4 ms of 24.9 ms.
 
 - **Glow, haze:** `BloomStrength`, `BloomThreshold` and `DustDensity` in `SurfaceFx.cs`
 - **Ground and rock:** the materials in `Assets/Resources/Surface`. Colours come from `Palette.cs`.
+- **Pilot:** stride, swing and poses in `PilotRig.cs`
+- **Plants:** leaf and bark colours in `Palette.cs`; wind and light through leaves in `Plant.mat`
 - **Machines:** colours, metal and shine in the table in `MachineArt.cs`; wear in `Machine.mat`
 - **Rocks and textures:** edit the Blender script, then run it from the project folder. Unity imports the result with the right
   settings (`SurfaceImporter.cs`).
@@ -97,6 +123,6 @@ Hiding the new machines in the slowest view on Intel saved 1.4 ms of 24.9 ms.
   blender --background --factory-startup --python Tools/Blender/surface_assets.py -- Assets/Resources/Surface
   ```
 
-  For the machines, run `Tools/Blender/machine_assets.py` the same way.
+  For the machines and the pilot, run `Tools/Blender/machine_assets.py` the same way; for the plants, `plant_assets.py`.
 
   With Blender from the Microsoft Store, use `blender-launcher.exe` instead of `blender`.

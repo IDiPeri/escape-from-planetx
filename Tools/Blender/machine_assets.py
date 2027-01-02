@@ -1,4 +1,4 @@
-"""Builds the ship, rover, generator and battery with Blender, and the textures of their materials.
+"""Builds the ship, rover, generator, battery and pilot with Blender, and the textures of their materials.
 
 Run it from the project folder; it overwrites three files in Assets/Resources/Surface:
 
@@ -6,12 +6,12 @@ Run it from the project folder; it overwrites three files in Assets/Resources/Su
 
 Add "textures" or "models" at the end to build only that part. The two can run at the same time.
 
-Machines.fbx         Ship, Rover, Generator, Turbine, Battery. Vertex colour: R = material number / 15,
+Machines.fbx         Ship, Rover, Generator, Turbine, Battery, Pickaxe and the parts of the pilot (Pilot...). Vertex colour: R = material number / 15,
                      G = how exposed an edge is (paint wears off there), A = baked ambient occlusion.
 MachineAlbedo.png    RGB = colour around mid grey, A = scratches
 MachineDetail.png    RG = normal, B = ambient occlusion, A = roughness
 
-Both images hold three layers from top to bottom: painted panels, bare metal, rubber. Sizes and positions below are in
+Both images hold four layers from top to bottom: painted panels, bare metal, rubber, fabric. Sizes and positions below are in
 Unity's axes (Y up, units face +Z) and must fit the slots in Models.cs. MachineArt.cs gives the numbers their look.
 """
 import math
@@ -30,7 +30,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import surface_assets as art
 
 # The order of MachineArt.Looks.
-HULL, DARK, TRIM, TYRE, STEEL, COPPER, WINDOW, LAMP, BEACON, NOZZLE = range(10)
+HULL, DARK, TRIM, TYRE, STEEL, COPPER, WINDOW, LAMP, BEACON, NOZZLE, SUIT, VISOR, WOOD = range(13)
 TILE = 2.0  # metres; PlanetXMachine.shader uses the same number
 
 
@@ -118,6 +118,34 @@ class Model:
     def ring(self, centre, axis, radius, thick, material, sides=24):
         loop = [(radius + thick * math.cos(a), thick * math.sin(a)) for a in np.linspace(0, 2 * math.pi, 9)]
         self.lathe(loop, material, sides, centre, axis)
+
+    def loft(self, rings, material, sides=24):
+        """Joins ellipses (height, half width, half depth, shift in depth) into one skin, closed at both ends."""
+        bm = bmesh.new()
+        loops = [[bm.verts.new((rx * math.cos(2 * math.pi * i / sides), y, rz * math.sin(2 * math.pi * i / sides) + cz)) for i in range(sides)]
+                 for y, rx, rz, cz in rings]
+        for a, b in zip(loops, loops[1:]):
+            for i in range(sides):
+                j = (i + 1) % sides
+                bm.faces.new((a[i], a[j], b[j], b[i]))
+        bm.faces.new(loops[0])
+        bm.faces.new(loops[-1])
+        self._add(bm, material, 0)
+
+    def sleeve(self, top, bottom, r0, r1, material=SUIT, folds=4, depth=0.007):
+        """A tube of cloth that bunches up at both ends."""
+        rings, steps = [], folds * 8
+        for i in range(steps + 1):
+            t = i / steps
+            bunch = depth * abs(2 * t - 1) ** 1.5 * math.cos(t * folds * 2 * math.pi)
+            r = r0 + (r1 - r0) * t + 0.10 * r0 * math.sin(math.pi * t) + bunch
+            rings.append((top + (bottom - top) * t, r, r, 0))
+        self.loft(rings, material, 20)
+
+    def hose(self, points, radius, material):
+        for a, b in zip(points, points[1:]):
+            self.tube(a, b, radius, radius, material, 10)
+            self.ball(b, (radius, radius, radius), material)
 
     def build(self):
         whole = bmesh.new()
@@ -329,9 +357,104 @@ def battery():
     return m.build()
 
 
+# ---- Pilot ----------------------------------------------------------------------------------------------
+# Each part has its joint at the origin and hangs down from it. PilotRig.cs puts them together and moves them, so the
+# lengths here (thigh 0.44, shin 0.40, ankle 0.14, upper arm 0.34, forearm 0.34) must match the ones there.
+
+def pilot():
+    m = Model("PilotHips")
+    m.loft([(-0.12, 0.13, 0.12, 0), (-0.06, 0.21, 0.165, 0), (0.04, 0.235, 0.18, 0), (0.12, 0.225, 0.175, 0)], SUIT)
+    m.loft([(0.055, 0.243, 0.188, 0), (0.065, 0.25, 0.195, 0), (0.115, 0.25, 0.195, 0), (0.125, 0.243, 0.188, 0)], DARK)
+    m.box((0, 0.09, 0.195), (0.1, 0.07, 0.03), STEEL, 0.01)
+    for side in (-1, 1):
+        m.box((0.235 * side, 0.03, 0.04), (0.07, 0.13, 0.14), DARK, 0.02)
+    m.build()
+
+    m = Model("PilotTorso")
+    m.loft([(0.0, 0.215, 0.165, 0), (0.07, 0.235, 0.18, 0), (0.1, 0.222, 0.172, 0), (0.14, 0.24, 0.185, 0), (0.17, 0.23, 0.178, 0),
+            (0.28, 0.265, 0.2, 0), (0.45, 0.295, 0.21, 0), (0.58, 0.29, 0.195, 0), (0.66, 0.235, 0.17, 0), (0.71, 0.17, 0.15, 0)], SUIT, 32)
+    m.lathe([(0.17, 0.66), (0.215, 0.68), (0.215, 0.72), (0.18, 0.745)], STEEL, 32)
+    m.box((0, 0.41, 0.205), (0.27, 0.2, 0.07), DARK, 0.025)
+    m.box((-0.05, 0.445, 0.245), (0.1, 0.06, 0.015), WINDOW, 0.005)
+    m.box((0.07, 0.445, 0.245), (0.04, 0.04, 0.02), BEACON, 0.006)
+    for x in (-0.08, -0.03, 0.02, 0.07):
+        m.tube((x, 0.365, 0.235), (x, 0.365, 0.258), 0.014, 0.012, STEEL, 10)
+    for side in (-1, 1):
+        m.box((0.2 * side, 0.45, 0.155), (0.05, 0.36, 0.05), DARK, 0.012, tilt=("Z", 8 * side))
+        m.box((0.25 * side, 0.655, -0.01), (0.12, 0.04, 0.17), TRIM, 0.015, tilt=("Z", -24 * side))
+        m.hose([(0.1 * side, 0.39, 0.23), (0.2 * side, 0.30, 0.24), (0.29 * side, 0.27, 0.1), (0.29 * side, 0.27, -0.1), (0.2 * side, 0.3, -0.24)], 0.02, TYRE)
+    # Life support.
+    m.box((0, 0.38, -0.29), (0.46, 0.62, 0.22), TRIM, 0.05)
+    m.box((0, 0.36, -0.405), (0.34, 0.42, 0.04), HULL, 0.015)
+    m.box((0, 0.10, -0.29), (0.40, 0.08, 0.20), DARK, 0.02)
+    for side in (-1, 1):
+        m.lathe([(0, 0), (0.05, 0.01), (0.062, 0.04), (0.062, 0.42), (0.05, 0.46), (0.02, 0.47), (0.02, 0.5), (0, 0.5)], STEEL, 18, (0.255 * side, 0.13, -0.3))
+    m.box((0, 0.70, -0.33), (0.2, 0.04, 0.1), DARK, 0.012)
+    m.box((0.13, 0.63, -0.41), (0.05, 0.03, 0.03), BEACON, 0.008)
+    m.build()
+
+    m = Model("PilotHead")
+    m.lathe([(0.17, -0.03), (0.19, 0.0), (0.18, 0.04)], DARK, 28)
+    m.ball((0, 0.2, -0.01), (0.285, 0.295, 0.295), HULL)
+    m.ball((0, 0.205, 0.075), (0.245, 0.205, 0.245), VISOR)
+    m.box((0, 0.485, -0.03), (0.07, 0.03, 0.26), TRIM, 0.012)
+    for side in (-1, 1):
+        m.tube((0.26 * side, 0.2, -0.02), (0.315 * side, 0.2, -0.02), 0.085, 0.07, DARK, 20, 0.008)
+        m.box((0.275 * side, 0.36, 0.06), (0.06, 0.06, 0.12), DARK, 0.015)
+        m.box((0.275 * side, 0.36, 0.122), (0.045, 0.045, 0.012), LAMP, 0.005)
+    m.build()
+
+    m = Model("PilotUpperArm")
+    m.ball((0, 0, 0), (0.115, 0.115, 0.115), SUIT)
+    m.sleeve(-0.02, -0.33, 0.108, 0.084)
+    m.lathe([(0.108, 0), (0.122, 0.01), (0.12, 0.05), (0.108, 0.06)], TRIM, 24, (0, -0.19, 0))
+    m.build()
+
+    m = Model("PilotForearm")
+    m.ball((0, 0, 0), (0.09, 0.09, 0.09), SUIT)
+    m.sleeve(-0.01, -0.24, 0.086, 0.068, folds=3)
+    m.lathe([(0.066, 0), (0.08, 0.008), (0.08, 0.035), (0.066, 0.045)], STEEL, 22, (0, -0.265, 0))
+    # A closed glove around whatever it holds; fingers run along X.
+    m.box((0, -0.33, 0), (0.095, 0.12, 0.10), DARK, 0.032)
+    for k in range(4):
+        m.box((-0.036 + k * 0.024, -0.365, 0.035), (0.021, 0.055, 0.055), TYRE, 0.009)
+    m.build()
+
+    m = Model("PilotThigh")
+    m.ball((0, 0, 0), (0.14, 0.13, 0.145), SUIT)
+    m.sleeve(0.0, -0.43, 0.142, 0.108, folds=5, depth=0.008)
+    m.build()
+
+    m = Model("PilotShin")
+    m.ball((0, 0, 0), (0.112, 0.112, 0.112), SUIT)
+    m.sleeve(-0.01, -0.36, 0.110, 0.092)
+    m.box((0, -0.01, 0.098), (0.13, 0.16, 0.05), DARK, 0.022)
+    m.lathe([(0.1, 0), (0.114, 0.01), (0.114, 0.05), (0.1, 0.06)], TRIM, 24, (0, -0.33, 0))
+    m.build()
+
+    m = Model("PilotBoot")
+    m.lathe([(0.09, -0.06), (0.108, -0.02), (0.108, 0.07), (0.095, 0.09)], DARK, 24)
+    m.box((0, -0.055, 0.055), (0.19, 0.12, 0.34), DARK, 0.045, (0.85, 0.72))
+    m.box((0, -0.118, 0.06), (0.215, 0.044, 0.39), TYRE, 0.014)
+    for k in range(5):
+        m.box((0, -0.134, -0.09 + k * 0.075), (0.205, 0.012, 0.035), TYRE, 0)
+    m.build()
+
+    # The handle runs along Y with its middle at the origin. The long point looks along +Z.
+    m = Model("Pickaxe")
+    m.loft([(-0.5, 0.021, 0.026, 0), (-0.47, 0.025, 0.031, 0), (-0.40, 0.018, 0.023, 0), (0.3, 0.017, 0.023, 0), (0.5, 0.021, 0.030, 0)], WOOD, 14)
+    m.box((0, 0.455, 0), (0.062, 0.085, 0.095), DARK, 0.014)
+    for sign, reach in ((1, 0.38), (-1, 0.27)):
+        bend = [(0, 0.46 - 0.55 * z * z, sign * z) for z in np.linspace(0.02, reach, 6)]
+        thick = np.linspace(0.030, 0.006 if sign > 0 else 0.020, 6)
+        for a, b, r0, r1 in zip(bend, bend[1:], thick, thick[1:]):
+            m.tube(a, b, r0, r1, STEEL, 8)
+    m.build()
+
+
 def export_models(path):
     art.clear()
-    for build in (ship, rover, generator, turbine, battery):
+    for build in (ship, rover, generator, turbine, battery, pilot):
         build()
     bpy.ops.object.select_all(action="SELECT")
     bpy.ops.export_scene.fbx(filepath=path, use_selection=True, object_types={"MESH"}, apply_scale_options="FBX_SCALE_ALL",
@@ -403,9 +526,21 @@ def rubber():
     return pack(grain * 0.0007, 1 + grain * 0.06 + smudge * 0.12, 0.82 + smudge * 0.05, scratches(53, 200, 90) * 0.4)
 
 
+def fabric():
+    """Woven cloth with creases. Seams would show up in random places, so there are none."""
+    n = art.SIZE
+    y, x = np.mgrid[0:n, 0:n].astype(float) / n
+    weave = np.sin(2 * math.pi * x * 200) * np.sin(2 * math.pi * y * 200)
+    crease = 1 - np.abs(art.fbm(61, 1.5, 6, 40))
+    crease = np.clip(crease, 0, 1) ** 2
+    folds, smudge = art.fbm(62, 2.0, 5, 40), art.fbm(63, 1.5, 2, 60)
+    height = folds * 0.0035 - crease * 0.0028 + weave * 0.00025
+    return pack(height, 1 + smudge * 0.06 - crease * 0.07 + weave * 0.025, 0.72 + smudge * 0.05, np.zeros((n, n)))
+
+
 def export_textures(out):
     art.TILE = TILE
-    layers = [paint(), metal(), rubber()]
+    layers = [paint(), metal(), rubber(), fabric()]
     art.write_png(os.path.join(out, "MachineAlbedo.png"), np.concatenate([a for a, _ in reversed(layers)]))
     art.write_png(os.path.join(out, "MachineDetail.png"), np.concatenate([d for _, d in reversed(layers)]))
 

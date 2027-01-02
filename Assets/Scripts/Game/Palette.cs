@@ -17,7 +17,7 @@ namespace PlanetX.Game
         public static readonly Color Rock = new Color(0.36f, 0.38f, 0.43f);
         public static readonly Color Leaf = new Color(0.36f, 0.09f, 0.15f);
         public static readonly Color LeafDark = new Color(0.25f, 0.06f, 0.11f);
-        public static readonly Color Bark = new Color(0.17f, 0.10f, 0.12f);
+        public static readonly Color Bark = new Color(0.36f, 0.26f, 0.25f);
 
         public static readonly Color Hull = new Color(0.62f, 0.66f, 0.70f);
         public static readonly Color HullDark = new Color(0.24f, 0.27f, 0.32f);

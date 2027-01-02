@@ -3,7 +3,7 @@ using UnityEngine;
 
 namespace PlanetX.Game
 {
-    /// <summary>Turns the simulation's height grid and scenery into meshes, one chunk at a time.</summary>
+    /// <summary>Turns the simulation's height grid into meshes, one chunk at a time.</summary>
     public static class TerrainBuilder
     {
         public const int ChunkCells = 30;
@@ -50,23 +50,6 @@ namespace PlanetX.Game
             mesh.SetTriangles(triangles, 0);
             mesh.RecalculateBounds();
             return mesh;
-        }
-
-        /// <summary>Plants. <see cref="SurfaceScatter"/> places the rocks.</summary>
-        public static Mesh Scenery(WorldMap map, int chunkX, int chunkZ)
-        {
-            var k = new MeshKit();
-            const float size = ChunkCells * WorldMap.CellSize;
-            int seed = 0;
-            foreach (Decor d in map.Decor)
-            {
-                seed += 3;
-                if (d.Kind == DecorKind.Boulder) continue;
-                if ((int)(d.Pos.X / size) != chunkX || (int)(d.Pos.Z / size) != chunkZ) continue;
-                k.Place(new Vector3(d.Pos.X, map.HeightAt(d.Pos), d.Pos.Z), Quaternion.Euler(0, d.Heading, 0), d.Scale);
-                Models.AddDecor(k, d, seed);
-            }
-            return k.Build($"Scenery {chunkX},{chunkZ}");
         }
 
         private static Color Dust(float height) => Color.Lerp(Palette.GroundLow, Palette.GroundHigh, Mathf.InverseLerp(-4f, 5.5f, height));

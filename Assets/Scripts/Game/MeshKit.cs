@@ -120,45 +120,6 @@ namespace PlanetX.Game
             }
         }
 
-        /// <summary>A rounded lump. Higher roughness makes it look like rock or foliage.</summary>
-        public void Blob(Vector3 centre, Vector3 radii, Color color, float roughness = 0f, int seed = 0, int sides = 7, int rings = 4)
-        {
-            var points = new Vector3[rings + 1, sides];
-            for (int r = 0; r <= rings; r++)
-            {
-                float polar = Mathf.PI * r / rings;
-                for (int s = 0; s < sides; s++)
-                {
-                    float around = Mathf.PI * 2 * (s + (r % 2) * 0.5f) / sides;
-                    bool pole = r == 0 || r == rings;
-                    float bump = 1f + roughness * (Hash(seed, r, pole ? 0 : s) * 2f - 1f);
-                    var direction = new Vector3(Mathf.Sin(polar) * Mathf.Cos(around), Mathf.Cos(polar), Mathf.Sin(polar) * Mathf.Sin(around));
-                    points[r, s] = centre + Vector3.Scale(direction, radii) * bump;
-                }
-            }
-            for (int r = 0; r < rings; r++)
-            {
-                for (int s = 0; s < sides; s++)
-                {
-                    int n = (s + 1) % sides;
-                    // Odd rings are shifted by half a step, so the diagonal alternates.
-                    Vector3 a = points[r, s], b = points[r, n], c = points[r + 1, s], d = points[r + 1, n];
-                    Color shade = color * (1f + roughness * 0.35f * (Hash(seed + 7, r, s) - 0.5f));
-                    shade.a = color.a;
-                    if (r % 2 == 0)
-                    {
-                        if (r > 0) Outward(a, b, c, centre, shade);
-                        if (r < rings - 1) Outward(b, c, d, centre, shade);
-                    }
-                    else
-                    {
-                        if (r > 0) Outward(a, b, d, centre, shade);
-                        if (r < rings - 1) Outward(a, c, d, centre, shade);
-                    }
-                }
-            }
-        }
-
         public Mesh Build(string name)
         {
             var mesh = new Mesh { name = name };

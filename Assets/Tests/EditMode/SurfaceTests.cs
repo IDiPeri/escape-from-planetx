@@ -60,6 +60,11 @@ namespace PlanetX.Tests
             for (int i = 0; i < SurfaceArt.Boulders; i++) Check(SurfaceArt.Boulder(i), 1f);
             for (int i = 0; i < SurfaceArt.Pebbles; i++) Check(SurfaceArt.Pebble(i), 1f);
             for (int i = 0; i < SurfaceArt.Cliffs; i++) Check(SurfaceArt.Cliff(i), 0.5f);
+            for (int i = 0; i < SurfaceArt.PlantKinds; i++)
+            {
+                Check(SurfaceArt.Tree(i), 1.7f);
+                Check(SurfaceArt.Shrub(i), 0.75f);
+            }
 
             void Check(Mesh mesh, float radius)
             {
@@ -69,27 +74,52 @@ namespace PlanetX.Tests
             }
         }
 
+        /// <summary>Where faces meet, the wind must move them alike, or cracks open.</summary>
+        [Test]
+        public void WindDoesNotTearPlantsApart()
+        {
+            for (int i = 0; i < SurfaceArt.PlantKinds; i++)
+                foreach (Mesh mesh in new[] { SurfaceArt.Tree(i), SurfaceArt.Shrub(i) })
+                {
+                    var sway = new System.Collections.Generic.Dictionary<Vector3, Color>();
+                    Vector3[] points = mesh.vertices;
+                    Color[] colors = mesh.colors;
+                    for (int v = 0; v < points.Length; v++)
+                    {
+                        Assert.IsTrue(colors[v].r < 0.01f || colors[v].r > 0.99f, mesh.name + ": neither bark nor leaf");
+                        if (sway.TryGetValue(points[v], out Color other)) Assert.AreEqual(other.b, colors[v].b, 0.02f, mesh.name);
+                        else sway[points[v]] = colors[v];
+                    }
+                }
+        }
+
         [Test]
         public void MaterialsAndShadersWork()
         {
-            foreach (Material m in new[] { SurfaceArt.Ground(), SurfaceArt.Rock("Rock", Color.white), MachineArt.Material("Machine", 1f, 0f) })
+            foreach (Material m in new[] { SurfaceArt.Ground(), SurfaceArt.Rock("Rock", Color.white), MachineArt.Material("Machine", 1f, 0f), SurfaceArt.Plant() })
             {
                 Assert.IsTrue(m.shader.isSupported, m.name);
                 foreach (string texture in new[] { "_SurfaceAlbedo", "_SurfaceDetail" })
-                    Assert.AreEqual(3, ((Texture2DArray)m.GetTexture(texture)).depth, m.name + texture);
+                    Assert.AreEqual(m.name == "Machine" ? 4 : m.name == "Plant" ? 2 : 3, ((Texture2DArray)m.GetTexture(texture)).depth, m.name + texture);
                 Object.DestroyImmediate(m);
             }
-            Assert.IsTrue(Resources.Load<Material>("Surface/Rock").enableInstancing);
+            foreach (string shared in new[] { "Rock", "Plant" })
+                Assert.IsTrue(Resources.Load<Material>("Surface/" + shared).enableInstancing, shared);
             foreach (string shader in new[] { "PlanetXSolid", "PlanetXFx", "PlanetXPost", "PlanetXSky", "PlanetXSoftShadows" })
                 Assert.IsTrue(Resources.Load<Shader>("Shaders/" + shader).isSupported, shader);
         }
 
-        /// <summary>The simulation and the slots in Models.cs expect machines of these sizes.</summary>
+        /// <summary>The simulation, the slots in Models.cs and PilotRig.cs expect these sizes.</summary>
         [TestCase("Ship", 10f, 7f, true)]
         [TestCase("Rover", 3f, 3.1f, true)]
         [TestCase("Generator", 1.4f, 3.7f, true)]
         [TestCase("Turbine", 0.6f, 1.4f, false)]
         [TestCase("Battery", 1f, 0.6f, true)]
+        [TestCase("PilotTorso", 0.75f, 0.7f, true)]
+        [TestCase("PilotHead", 0.53f, 0.63f, true)]
+        [TestCase("PilotShin", 0.47f, 0.23f, true)]
+        [TestCase("PilotThigh", 0.56f, 0.28f, false)]
+        [TestCase("Pickaxe", 1f, 0.06f, false)]
         public void MachinesFromBlenderAreCompleteAndOwned(string model, float height, float width, bool hasTrim)
         {
             Mesh mesh = MachineArt.Build(model, Color.magenta);
