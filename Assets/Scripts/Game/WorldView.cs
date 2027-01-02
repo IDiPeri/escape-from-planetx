@@ -38,7 +38,7 @@ namespace PlanetX.Game
         private IGameSession _session;
         private Simulation _sim;
         private Transform _camera;
-        private Material _solid, _ground, _rock, _cliff, _ore, _steam, _glow, _ring;
+        private Material _solid, _machine, _shipHull, _ground, _rock, _cliff, _ore, _steam, _glow, _ring;
         private readonly Dictionary<string, Mesh> _playerMeshes = new Dictionary<string, Mesh>();
         private Mesh _turbineMesh, _crashMesh, _ventMesh, _ironMesh, _copperMesh, _rockMesh, _quadMesh;
         private readonly Mesh[] _barMeshes = new Mesh[5];
@@ -80,6 +80,8 @@ namespace PlanetX.Game
             var solidShader = Resources.Load<Shader>("Shaders/PlanetXSolid");
             var fxShader = Resources.Load<Shader>("Shaders/PlanetXFx");
             _solid = Own(new Material(solidShader) { name = "Solid" });
+            _machine = Own(MachineArt.Material("Machine", 1.1f, 0f));
+            _shipHull = Own(MachineArt.Material("Ship", 2.4f, 4.2f));
             _ground = Own(SurfaceArt.Ground());
             _rock = Own(SurfaceArt.Rock("Rock", Palette.Rock));
             _cliff = Own(SurfaceArt.Rock("Cliff", Palette.CliffFace));
@@ -93,7 +95,7 @@ namespace PlanetX.Game
             _ring.SetFloat("_Soft", 0f);
             _ring.SetFloat("_Dst", 10f);
 
-            _turbineMesh = Own(Models.Turbine());
+            _turbineMesh = Own(MachineArt.Build("Turbine", Palette.Trim));
             _crashMesh = Own(Models.CrashSite());
             for (int i = 0; i < 5; i++) _barMeshes[i] = Own(Models.BatteryBar(i));
             _ventMesh = Own(Models.Vent());
@@ -161,19 +163,19 @@ namespace PlanetX.Game
 
         // ---- Building views ------------------------------------------------------------------------------
 
-        /// <summary>A mesh in its owner's colour. Players with the same colour share it.</summary>
-        private Mesh PlayerMesh(string meshName, Entity owned, System.Func<Color, Mesh> build)
+        /// <summary>A mesh in its owner's colour, from Blender unless told how to build it. Players with the same colour share it.</summary>
+        private Mesh PlayerMesh(string meshName, Entity owned, System.Func<Color, Mesh> build = null)
         {
             Color trim = Palette.OfPlayer(owned.OwnerId);
             string key = meshName + trim;
-            if (!_playerMeshes.TryGetValue(key, out Mesh mesh)) _playerMeshes[key] = mesh = Own(build(trim));
+            if (!_playerMeshes.TryGetValue(key, out Mesh mesh)) _playerMeshes[key] = mesh = Own(build != null ? build(trim) : MachineArt.Build(meshName, trim));
             return mesh;
         }
 
         private View BuildShip(Ship ship)
         {
-            View view = Add(ship, "Ship", PlayerMesh("Ship", ship, Models.Ship), 4.2f);
-            view.CrashSite = Part("Crash site", _crashMesh, _solid, transform).transform;
+            View view = Add(ship, "Ship", PlayerMesh("Ship", ship), 4.2f, _shipHull);
+            view.CrashSite = Part("Crash site", _crashMesh, _ore, transform).transform;
             var flame = new GameObject("Engine");
             flame.transform.SetParent(view.Root, false);
             flame.transform.localPosition = new Vector3(0, 0.3f, 0);
@@ -189,6 +191,19 @@ namespace PlanetX.Game
             SurfaceLighting.CastSoftShadows(glow, 0.8f, LightShadowResolution.Medium);
             _lights.Add(glow);
             view.Light = glow;
+
+            // The lamp above the door keeps burning and shows where home is.
+            Light door = new GameObject("Door lamp").AddComponent<Light>();
+            door.transform.SetParent(view.Root, false);
+            door.transform.localPosition = new Vector3(0, 4.5f, 2.45f);
+            door.transform.localRotation = Quaternion.Euler(68f, 0, 0);
+            door.type = LightType.Spot;
+            door.spotAngle = 82f;
+            door.range = 12f;
+            door.intensity = 1.9f;
+            door.color = Palette.Lamp;
+            SurfaceLighting.CastSoftShadows(door, 0.85f, LightShadowResolution.Medium);
+            _lights.Add(door);
             return view;
         }
 
@@ -210,7 +225,7 @@ namespace PlanetX.Game
                 case Astronaut _:
                     return Add(e, "Astronaut", PlayerMesh("Astronaut", e, Models.Astronaut), 1.3f);
                 case Rover _:
-                    view = Add(e, "Rover", PlayerMesh("Rover", e, Models.Rover), 2.2f);
+                    view = Add(e, "Rover", PlayerMesh("Rover", e), 2.2f, _machine);
                     var lamp = new GameObject("Headlight").AddComponent<Light>();
                     lamp.transform.SetParent(view.Root, false);
                     lamp.transform.localPosition = new Vector3(0, 1.3f, 2.2f);
@@ -225,11 +240,11 @@ namespace PlanetX.Game
                     view.Extra = lamp.transform;
                     return view;
                 case Generator _:
-                    view = Add(e, "Generator", PlayerMesh("Generator", e, Models.Generator), 1.5f);
-                    view.Extra = Part("Turbine", _turbineMesh, _solid, view.Root).transform;
+                    view = Add(e, "Generator", PlayerMesh("Generator", e), 1.5f, _machine);
+                    view.Extra = Part("Turbine", _turbineMesh, _machine, view.Root).transform;
                     return view;
                 case Battery _:
-                    view = Add(e, "Battery", PlayerMesh("Battery", e, Models.Battery), 0.75f);
+                    view = Add(e, "Battery", PlayerMesh("Battery", e), 0.75f, _machine);
                     view.Bars = new Renderer[5];
                     for (int i = 0; i < 5; i++) view.Bars[i] = Part("Bar", _barMeshes[i], _solid, view.Root);
                     Renderer halo = Part("Halo", _quadMesh, _glow, view.Root);

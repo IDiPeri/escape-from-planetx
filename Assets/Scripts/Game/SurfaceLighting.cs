@@ -4,7 +4,7 @@ using UnityEngine.Rendering;
 
 namespace PlanetX.Game
 {
-    /// <summary>The sun, the light of the sky, shadow quality, and the probe that gives ice and rock something to reflect.</summary>
+    /// <summary>The sun, the light of the sky, shadow quality, and the probe that gives ice, rock, metal and glass something to reflect.</summary>
     public sealed class SurfaceLighting : MonoBehaviour
     {
         private const float ProbeHeight = 9f, ProbeEvery = 2.5f, ProbeMove = 8f;
@@ -78,7 +78,7 @@ namespace PlanetX.Game
             _probe.timeSlicingMode = ReflectionProbeTimeSlicingMode.IndividualFaces;
             _probe.clearFlags = ReflectionProbeClearFlags.Skybox;
             _probe.hdr = true;
-            _probe.resolution = 128;
+            _probe.resolution = 256; // smooth metal and glass show it clearly
             _probe.shadowDistance = 0f;
             _probe.nearClipPlane = 0.3f;
             _probe.farClipPlane = 90f;

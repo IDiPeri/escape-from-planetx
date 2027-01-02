@@ -72,7 +72,7 @@ namespace PlanetX.Tests
         [Test]
         public void MaterialsAndShadersWork()
         {
-            foreach (Material m in new[] { SurfaceArt.Ground(), SurfaceArt.Rock("Rock", Color.white) })
+            foreach (Material m in new[] { SurfaceArt.Ground(), SurfaceArt.Rock("Rock", Color.white), MachineArt.Material("Machine", 1f, 0f) })
             {
                 Assert.IsTrue(m.shader.isSupported, m.name);
                 foreach (string texture in new[] { "_SurfaceAlbedo", "_SurfaceDetail" })
@@ -82,6 +82,24 @@ namespace PlanetX.Tests
             Assert.IsTrue(Resources.Load<Material>("Surface/Rock").enableInstancing);
             foreach (string shader in new[] { "PlanetXSolid", "PlanetXFx", "PlanetXPost", "PlanetXSky", "PlanetXSoftShadows" })
                 Assert.IsTrue(Resources.Load<Shader>("Shaders/" + shader).isSupported, shader);
+        }
+
+        /// <summary>The simulation and the slots in Models.cs expect machines of these sizes.</summary>
+        [TestCase("Ship", 10f, 7f, true)]
+        [TestCase("Rover", 3f, 3.1f, true)]
+        [TestCase("Generator", 1.4f, 3.7f, true)]
+        [TestCase("Turbine", 0.6f, 1.4f, false)]
+        [TestCase("Battery", 1f, 0.6f, true)]
+        public void MachinesFromBlenderAreCompleteAndOwned(string model, float height, float width, bool hasTrim)
+        {
+            Mesh mesh = MachineArt.Build(model, Color.magenta);
+            Assert.AreEqual(height, mesh.bounds.size.y, height * 0.15f, "height");
+            Assert.AreEqual(width, mesh.bounds.size.x, width * 0.15f, "width");
+            var surface = new System.Collections.Generic.List<Vector4>();
+            mesh.GetUVs(0, surface);
+            Assert.AreEqual(mesh.vertexCount, surface.Count);
+            Assert.AreEqual(hasTrim, System.Array.Exists(mesh.colors, c => c.r > 0.9f && c.g < 0.1f && c.b > 0.9f), "owner's colour");
+            Object.DestroyImmediate(mesh);
         }
 
         private static bool TouchesOpenGround(WorldMap map, int x, int z)
